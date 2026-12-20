@@ -26,6 +26,7 @@ _shell32.ShellExecuteW.restype = ctypes.c_void_p
 
 _mui_cache: dict[str, str] = {}
 _last_relaunch_error = ""
+_last_regedit_error = ""
 
 
 def resolve_mui(text: str) -> str:
@@ -160,20 +161,49 @@ def relaunch_as_admin(extra_args: list[str] | None = None) -> bool:
     return False
 
 
+def get_last_regedit_error() -> str:
+    """最近一次打开注册表编辑器失败的原因（成功时为空串）。"""
+    return _last_regedit_error
+
+
 def open_regedit_at(hive: str, key_path: str) -> bool:
-    """打开 regedit 并尝试定位到指定键（写入当前用户的 LastKey，仅影响下次打开位置）。"""
+    """打开 regedit 并尝试定位到指定键。
+
+    Windows 11 的 regedit.exe 清单要求管理员权限，普通进程用 CreateProcess/subprocess
+    直接启动会报 WinError 740（需要提升）；必须通过 ShellExecuteW("runas") 触发 UAC。
+    LastKey 写入当前用户 HKCU（提权后仍为同一用户配置，regedit 启动时会读取该位置）。
+    """
+    global _last_regedit_error
+    _last_regedit_error = ""
     root = "HKEY_CURRENT_USER" if hive == "user" else "HKEY_LOCAL_MACHINE"
+    target = f"{root}\\{key_path}" if key_path else root
     try:
         registry.set_value(
             "user",
             r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit",
             "LastKey",
-            f"{root}\\{key_path}",
+            target,
         )
-        subprocess.Popen(["regedit.exe"])
-        return True
     except Exception:
+        # 定位失败不阻止打开注册表，仅影响打开后的默认位置
+        pass
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "regedit.exe")
+    if not os.path.isfile(exe):
+        exe = "regedit.exe"
+    workdir = os.path.dirname(exe) if os.path.dirname(exe) else None
+    try:
+        ret = _shell32.ShellExecuteW(None, "runas", exe, None, workdir, 1)
+    except Exception as exc:  # noqa: BLE001
+        _last_regedit_error = f"{type(exc).__name__}: {exc}"
         return False
+    code = int(ret) if ret else 0
+    if code > 32:
+        return True
+    err = ctypes.get_last_error()
+    _last_regedit_error = (
+        f"ShellExecuteW 返回 {code}（错误码 {err}）。可能是取消了 UAC 确认，或系统策略禁止运行 regedit。"
+    )
+    return False
 
 
 def reveal_in_explorer(path: str) -> bool:

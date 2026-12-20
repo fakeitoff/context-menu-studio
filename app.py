@@ -17,7 +17,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-PAGE_CHOICES = ["overview", "search", "modern", "classic", "handlers", "backup", "settings"]
+PAGE_CHOICES = ["overview", "search", "modern", "classic", "handlers", "backup", "profiles", "settings"]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

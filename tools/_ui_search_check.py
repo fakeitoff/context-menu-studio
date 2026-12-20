@@ -1,9 +1,18 @@
 # -*- coding: utf-8 -*-
 """开发自测：全局搜索页筛选、来源筛选、跨层开关（拦截真实写入）与截图。"""
 import os
+import shutil
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_ROOT)
+
+# 测试数据与截图只写入当前项目目录 tests/_runtime/ui_search/（不使用系统临时目录）
+_RUNTIME_ROOT = os.path.join(PROJECT_ROOT, "tests", "_runtime", "ui_search")
+shutil.rmtree(_RUNTIME_ROOT, ignore_errors=True)
+os.environ["CMS_DATA_DIR"] = os.path.join(_RUNTIME_ROOT, "data")
+_SHOT_DIR = os.path.join(_RUNTIME_ROOT, "shots")
+os.makedirs(_SHOT_DIR, exist_ok=True)
 
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
@@ -75,7 +84,8 @@ print("empty query + 来源=经典菜单 ->", p.count_label.text())
 p.type_combo.setCurrentIndex(0)
 QTest.qWait(120)
 
-# 跨层开关（拦截写入，不碰真实注册表）
+# 跨层开关（拦截写入，不碰真实注册表；结果与当前开/关状态相反）
+_expected_after = []
 for q, expect in (("chatgpt 打开项目", ("modern", "OpenProjectInCodex")), ("workbuddy", ("classic", "WorkBuddy")), ("7zip", ("handler", "7-Zip"))):
     query(q)
     t = p.table
@@ -85,21 +95,22 @@ for q, expect in (("chatgpt 打开项目", ("modern", "OpenProjectInCodex")), ("
     sw = t.cellWidget(0, 0).switch
     ind = sw.indicator
     before = sw.isChecked()
+    _expected_after.append(not before)
     QTest.mouseClick(ind, Qt.LeftButton, Qt.NoModifier, QPoint(ind.width() // 2, ind.height() // 2))
     QTest.qWait(450)
     print("  toggle:", expect, "checked before:", before, "| calls:", calls[-1])
 
-assert calls[0][:3] == ("modern", "OpenProjectInCodex", False) and calls[0][3] == "user"
-assert calls[1] == ("classic", "WorkBuddy", False)
-assert calls[2] == ("handler", "7-Zip", False, "user")
+assert calls[0] == ("modern", "OpenProjectInCodex", _expected_after[0], "user")
+assert calls[1] == ("classic", "WorkBuddy", _expected_after[1])
+assert calls[2] == ("handler", "7-Zip", _expected_after[2], "user")
 print("last detail contains layer text:", "Win11 新式上下文菜单" in check and True)
 
 # 截图：搜索“打开”的宽/窄窗口
 query("打开")
 QTest.qWait(250)
-w.grab().save(".search_wide.png")
+w.grab().save(os.path.join(_SHOT_DIR, "search_wide.png"))
 w.resize(980, 680)
 QTest.qWait(500)
-w.grab().save(".search_narrow.png")
+w.grab().save(os.path.join(_SHOT_DIR, "search_narrow.png"))
 w.close()
-print("GLOBAL SEARCH UI CHECK DONE")
+print("GLOBAL SEARCH UI CHECK DONE; screenshots in", _SHOT_DIR)

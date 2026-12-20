@@ -115,3 +115,52 @@ def set_value_state(
         set_value(hive, path, name, data if data is not None else "", reg_type or winreg.REG_SZ)
     else:
         delete_value(hive, path, name)
+
+
+# ---------- 键树快照 / 删除 / 恢复（仅用于本工具创建的自定义项与作用域副本） ----------
+def export_key_tree(hive: str, path: str) -> dict[str, Any] | None:
+    """导出整个键树为可 JSON 序列化的快照：{"values": [[name,type,data]...], "subkeys": {...}}。"""
+    if not key_exists(hive, path):
+        return None
+    values = [
+        [name, reg_type, data] for name, data, reg_type in enum_values(hive, path)
+    ]
+    subkeys: dict[str, Any] = {}
+    for sub in enum_subkeys(hive, path):
+        tree = export_key_tree(hive, path + "\\" + sub)
+        if tree is not None:
+            subkeys[sub] = tree
+    return {"values": values, "subkeys": subkeys}
+
+
+def delete_key_tree(hive: str, path: str) -> None:
+    """递归删除一个键树；不存在的键静默忽略。只应用于本工具创建/已快照备份的自定义键。"""
+    if hive not in ("user", "machine"):
+        raise ValueError("只允许操作 HKCU 或 HKLM")
+    if not key_exists(hive, path):
+        return
+    for sub in enum_subkeys(hive, path):
+        delete_key_tree(hive, path + "\\" + sub)
+    parent, _, name = path.rpartition("\\")
+    if not name:
+        raise ValueError("拒绝删除根键")
+    try:
+        with winreg.OpenKey(HIVES[hive], parent, 0, winreg.KEY_WRITE | WOW64) as parent_key:
+            winreg.DeleteKey(parent_key, name)
+    except FileNotFoundError:
+        pass
+
+
+def restore_key_tree(hive: str, path: str, snapshot: dict[str, Any] | None) -> None:
+    """按 export_key_tree 的快照恢复键树（自动重建键、值与子键）。"""
+    if not snapshot:
+        return
+    if hive not in ("user", "machine"):
+        raise ValueError("只允许操作 HKCU 或 HKLM")
+    with winreg.CreateKeyEx(
+        HIVES[hive], path, 0, winreg.KEY_SET_VALUE | winreg.KEY_CREATE_SUB_KEY | WOW64
+    ) as key:
+        for name, reg_type, data in snapshot.get("values", []):
+            winreg.SetValueEx(key, name, 0, reg_type, data)
+    for sub, tree in snapshot.get("subkeys", {}).items():
+        restore_key_tree(hive, path + "\\" + sub, tree)

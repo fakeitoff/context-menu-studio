@@ -11,15 +11,46 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import winreg
 
-from cms import classic, handlers, journal, models, modern, registry, search, shellutil
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TEST_RUNTIME_DIR = os.path.join(PROJECT_ROOT, "tests", "_runtime")
+
+
+def project_tempdir(prefix: str = "unit"):
+    """单元测试临时目录：只创建在当前项目 tests/_runtime/ 下，用例结束自动清理，不写系统临时目录。"""
+    os.makedirs(TEST_RUNTIME_DIR, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=prefix + "_", dir=TEST_RUNTIME_DIR)
+
+
+from cms import (
+    classic,
+    custom,
+    diagnostics,
+    handlers,
+    journal,
+    models,
+    modern,
+    profile,
+    registry,
+    scope as scope_mod,
+    search,
+    shellutil,
+)
 
 
 class FakeRegistry:
-    """内存注册表：键为 (hive, key, value_name)。"""
+    """内存注册表：值为 (hive, key, name)，并维护键集合以支持键树快照/删除/恢复。"""
 
     def __init__(self) -> None:
         self.values: dict[tuple[str, str, str], tuple[object, int]] = {}
+        self.keys: set[tuple[str, str]] = set()
         self.fail_on_set = False
+
+    def _ensure_key(self, hive, path):
+        parts = [p for p in path.split("\\") if p]
+        cur = ""
+        for part in parts:
+            cur = cur + "\\" + part if cur else part
+            self.keys.add((hive, cur))
 
     def get_value(self, hive, path, name=""):
         return self.values.get((hive, path, name))
@@ -29,23 +60,76 @@ class FakeRegistry:
             raise PermissionError("拒绝访问")
         key = (hive, path, name)
         if exists:
+            self._ensure_key(hive, path)
             self.values[key] = (data if data is not None else "", reg_type or winreg.REG_SZ)
         else:
             self.values.pop(key, None)
 
     def set_raw(self, hive, path, name, data, reg_type=winreg.REG_SZ):
+        self._ensure_key(hive, path)
         self.values[(hive, path, name)] = (data, reg_type)
+
+    def key_exists(self, hive, path):
+        if (hive, path) in self.keys:
+            return True
+        return (hive, path, "") in self.values or any(
+            h == hive and k == path for (h, k, _n) in self.values
+        )
 
     def enum_subkeys(self, hive, path):
         prefix = path + "\\"
-        seen = []
-        for (h, key, _name) in self.values:
+        seen = set()
+        for h, key in self.keys:
             if h != hive or not key.startswith(prefix):
                 continue
             seg = key[len(prefix):].split("\\", 1)[0]
-            if seg and seg not in seen:
-                seen.append(seg)
-        return seen
+            if seg:
+                seen.add(seg)
+        for h, key, _name in self.values:
+            if h != hive or not key.startswith(prefix):
+                continue
+            seg = key[len(prefix):].split("\\", 1)[0]
+            if seg:
+                seen.add(seg)
+        return sorted(seen)
+
+    def enum_values(self, hive, path):
+        out = []
+        for (h, k, name), (data, typ) in self.values.items():
+            if h == hive and k == path:
+                out.append((name, data, typ))
+        return out
+
+    def export_key_tree(self, hive, path):
+        if not self.key_exists(hive, path):
+            return None
+        values = [[name, typ, data] for name, data, typ in self.enum_values(hive, path)]
+        subkeys = {}
+        for sub in self.enum_subkeys(hive, path):
+            tree = self.export_key_tree(hive, path + "\\" + sub)
+            if tree is not None:
+                subkeys[sub] = tree
+        return {"values": values, "subkeys": subkeys}
+
+    def delete_key_tree(self, hive, path):
+        prefix = path + "\\"
+        self.keys = {
+            (h, k) for (h, k) in self.keys if not (h == hive and (k == path or k.startswith(prefix)))
+        }
+        self.values = {
+            (h, k, n): v
+            for (h, k, n), v in self.values.items()
+            if not (h == hive and (k == path or k.startswith(prefix)))
+        }
+
+    def restore_key_tree(self, hive, path, snapshot):
+        if not snapshot:
+            return
+        self._ensure_key(hive, path)
+        for name, typ, data in snapshot.get("values", []):
+            self.values[(hive, path, name)] = (data, typ)
+        for sub, tree in snapshot.get("subkeys", {}).items():
+            self.restore_key_tree(hive, path + "\\" + sub, tree)
 
 
 MANIFEST = b"""<?xml version="1.0" encoding="utf-8"?>
@@ -124,7 +208,7 @@ class ModernParseTests(unittest.TestCase):
 
 class ModernToggleTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = project_tempdir("case")
         self.reg = FakeRegistry()
         self.jrn = journal.Journal(os.path.join(self.tmp.name, "history.json"), reg=self.reg)
         self.entry = models.ModernEntry(
@@ -189,7 +273,7 @@ class ModernToggleTests(unittest.TestCase):
 
 class ClassicToggleTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = project_tempdir("case")
         self.reg = FakeRegistry()
         self.jrn = journal.Journal(os.path.join(self.tmp.name, "h.json"), reg=self.reg)
         verb = r"Software\Classes\Directory\shell\WorkBuddy"
@@ -234,7 +318,7 @@ class ClassicToggleTests(unittest.TestCase):
 
 class HandlerToggleTests(unittest.TestCase):
     def test_block_handler_records_and_undo(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = project_tempdir("case")
         try:
             reg = FakeRegistry()
             jrn = journal.Journal(os.path.join(tmp.name, "h.json"), reg=reg)
@@ -342,7 +426,7 @@ class JournalMaintenanceTests(unittest.TestCase):
     """删除单条日志 / 清空全部日志（仅操作日志，不触碰真实注册表）。"""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = project_tempdir("case")
         self.path = os.path.join(self.tmp.name, "history.json")
         self.reg = FakeRegistry()
         self.jrn = journal.Journal(self.path, reg=self.reg)
@@ -383,6 +467,363 @@ class JournalMaintenanceTests(unittest.TestCase):
             self.reg.get_value("user", registry.BLOCKED_KEY, "{BBBBBBBB-0000-0000-0000-000000000001}")
         )
         self.assertEqual(self.jrn.clear(), 0)
+
+
+class FakeSettings:
+    def __init__(self, **kwargs):
+        self.data = {"theme": "light", "scope": "user"}
+        self.data.update(kwargs)
+
+    def get(self, key, default=None):
+        return self.data.get(key, default)
+
+    def set(self, key, value):
+        self.data[key] = value
+
+
+class CustomItemTests(unittest.TestCase):
+    """自定义经典上下文菜单项：新增 / 编辑 / 改范围 / 删除与完整撤销（内存假注册表）。"""
+
+    def setUp(self):
+        self.tmp = project_tempdir("case")
+        self.reg = FakeRegistry()
+        self.jrn = journal.Journal(os.path.join(self.tmp.name, "history.json"), reg=self.reg)
+        self.item = custom.CustomItem(
+            verb_key="CMS_1234abcd",
+            base_rel=r"Directory\Background\shell",
+            name="测试打开",
+            command='cmd.exe /k echo "%V"',
+            icon="shell32.dll,3",
+            extended=True,
+            shield=True,
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_create_edit_move_delete_roundtrip(self):
+        op = custom.create_item(self.item, self.jrn, self.reg)
+        key = self.item.key_path
+        self.assertEqual(self.reg.get_value("user", key, "")[0], "测试打开")
+        self.assertEqual(self.reg.get_value("user", key, "MUIVerb")[0], "测试打开")
+        self.assertEqual(self.reg.get_value("user", key, "Icon")[0], "shell32.dll,3")
+        self.assertIsNotNone(self.reg.get_value("user", key, "Extended"))
+        self.assertIsNotNone(self.reg.get_value("user", key, "HasLUAShield"))
+        self.assertEqual(self.reg.get_value("user", key + "\\command", "")[0], 'cmd.exe /k echo "%V"')
+        # 键树变更已持久化到日志
+        self.assertEqual(len(journal.Journal(os.path.join(self.tmp.name, "history.json"), reg=self.reg).ops[0].key_changes), 1)
+
+        # 撤销新增：整个键树被清除
+        self.jrn.undo(op.id)
+        self.assertFalse(self.reg.key_exists("user", key))
+
+        # 重新创建并编辑（同范围）
+        op = custom.create_item(self.item, self.jrn, self.reg)
+        edited = custom.CustomItem(
+            verb_key=self.item.verb_key,
+            base_rel=self.item.base_rel,
+            name="新名字",
+            command='notepad.exe "%1"',
+            icon="",
+            extended=False,
+            shield=False,
+        )
+        op_edit = custom.update_item(self.item, edited, self.jrn, self.reg)
+        self.assertEqual(self.reg.get_value("user", key, "")[0], "新名字")
+        self.assertEqual(self.reg.get_value("user", key + "\\command", "")[0], 'notepad.exe "%1"')
+        self.assertIsNone(self.reg.get_value("user", key, "Icon"))
+        self.assertIsNone(self.reg.get_value("user", key, "Extended"))
+        self.assertIsNone(self.reg.get_value("user", key, "HasLUAShield"))
+
+        # 修改作用范围：旧键完整快照删除，新键建立
+        moved = custom.CustomItem(
+            verb_key=edited.verb_key,
+            base_rel=r"*\shell",
+            name=edited.name,
+            command=edited.command,
+            icon=edited.icon,
+            extended=edited.extended,
+            shield=edited.shield,
+        )
+        op_move = custom.update_item(edited, moved, self.jrn, self.reg)
+        self.assertFalse(self.reg.key_exists("user", key))
+        self.assertTrue(self.reg.key_exists("user", moved.key_path))
+        self.assertEqual(self.reg.get_value("user", moved.key_path + "\\command", "")[0], 'notepad.exe "%1"')
+        self.jrn.undo(op_move.id)
+        self.assertTrue(self.reg.key_exists("user", key))
+        self.assertFalse(self.reg.key_exists("user", moved.key_path))
+
+        # 删除：键树消失，撤销完整恢复（包括 command 子键与所有值）
+        op_del = custom.delete_item(edited, self.jrn, self.reg)
+        self.assertFalse(self.reg.key_exists("user", key))
+        self.jrn.undo(op_del.id)
+        self.assertTrue(self.reg.key_exists("user", key))
+        self.assertEqual(self.reg.get_value("user", key + "\\command", "")[0], 'notepad.exe "%1"')
+        self.assertEqual(self.reg.get_value("user", key, "MUIVerb")[0], "新名字")
+
+    def test_validation_and_scope_helpers(self):
+        self.assertEqual(custom.normalize_ext("PDF"), ".pdf")
+        self.assertEqual(custom.resolve_scope(custom.EXT_SCOPE_LABEL, ".tar.gz")[1], r"SystemFileAssociations\.tar.gz\shell")
+        with self.assertRaises(ValueError):
+            custom.normalize_ext("")
+        with self.assertRaises(ValueError):
+            custom.normalize_ext("bad ext!")
+        self.assertTrue(custom.validate_item("", "", ""))
+        self.assertEqual(custom.validate_item(r"*\shell", "名称", 'app.exe "%1"'), [])
+        # 键名冲突由 create_item 拒绝
+        custom.create_item(self.item, self.jrn, self.reg)
+        with self.assertRaises(ValueError):
+            custom.create_item(self.item, self.jrn, self.reg)
+
+
+class ScopeCopyTests(unittest.TestCase):
+    """调整经典项作用范围：复制键树、占位符转换、可选隐藏原项、撤销。"""
+
+    def setUp(self):
+        self.tmp = project_tempdir("case")
+        self.reg = FakeRegistry()
+        self.jrn = journal.Journal(os.path.join(self.tmp.name, "history.json"), reg=self.reg)
+        self.entry = models.ClassicVerbEntry(
+            hive="machine",
+            location_label="文件夹背景",
+            key_path=r"Software\Classes\Directory\Background\shell\DemoTool",
+            verb_key="DemoTool",
+            display_name="Demo 工具",
+            raw_name="Demo 工具",
+            command='tool.exe "%V"',
+            legacy_disable=False,
+            programmatic_only=False,
+            extended=False,
+            applies_to="",
+            has_shield=False,
+            has_subverbs=False,
+        )
+        self.reg.set_raw("machine", self.entry.key_path, "MUIVerb", "Demo 工具")
+        self.reg.set_raw("machine", self.entry.key_path, "Icon", "demo.exe,0")
+        self.reg.set_raw("machine", self.entry.key_path + "\\command", "", 'tool.exe "%V"')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_copy_convert_hide_and_undo(self):
+        op = scope_mod.copy_verb_to_scope(
+            self.entry, "所有文件", self.jrn, adjust_placeholders=True, hide_original=True, reg=self.reg
+        )
+        new_key = r"Software\Classes\*\shell\DemoTool"
+        self.assertEqual(self.reg.get_value("user", new_key + "\\command", "")[0], 'tool.exe "%1"')
+        self.assertEqual(self.reg.get_value("user", new_key, "MUIVerb")[0], "Demo 工具")
+        self.assertIsNotNone(self.reg.get_value("machine", self.entry.key_path, "LegacyDisable"))
+        self.assertIn("%V ↔ %1", op.detail)
+        self.jrn.undo(op.id)
+        self.assertFalse(self.reg.key_exists("user", new_key))
+        self.assertIsNone(self.reg.get_value("machine", self.entry.key_path, "LegacyDisable"))
+        self.assertTrue(self.reg.key_exists("machine", self.entry.key_path))
+
+    def test_copy_keep_original_and_conflict(self):
+        op = scope_mod.copy_verb_to_scope(
+            self.entry, "所有文件", self.jrn, hide_original=False, reg=self.reg
+        )
+        self.assertIsNone(self.reg.get_value("machine", self.entry.key_path, "LegacyDisable"))
+        with self.assertRaises(ValueError):
+            scope_mod.copy_verb_to_scope(self.entry, "所有文件", self.jrn, hide_original=False, reg=self.reg)
+        self.assertEqual(op.title, "调整作用范围：Demo 工具")
+        self.assertEqual(self.entry.depth, 0)
+
+
+class ProfileTests(unittest.TestCase):
+    """配置方案：采集、校验、保存加载与同步应用（内存假注册表）。"""
+
+    def setUp(self):
+        self.tmp = project_tempdir("case")
+        self.reg = FakeRegistry()
+        self.jrn = journal.Journal(os.path.join(self.tmp.name, "history.json"), reg=self.reg)
+        blocked = registry.BLOCKED_KEY
+        self.reg.set_raw("user", blocked, "{11111111-1111-1111-1111-111111111111}", "")
+        self.reg.set_raw("machine", blocked, "{22222222-2222-2222-2222-222222222222}", "")
+        off_key = r"Software\Classes\Directory\shell\OffVerb"
+        on_key = r"Software\Classes\Directory\shell\OnVerb"
+        self.reg.set_raw("machine", off_key, "", "已禁用项")
+        self.reg.set_raw("machine", off_key, "LegacyDisable", "")
+        self.reg.set_raw("machine", off_key + "\\command", "", "off.exe")
+        self.reg.set_raw("machine", on_key, "", "启用项")
+        self.reg.set_raw("machine", on_key + "\\command", "", "on.exe")
+        custom.create_item(
+            custom.CustomItem("CMS_aaaaaaaa", r"*\shell", "自定义A", 'notepad.exe "%1"'),
+            self.jrn,
+            self.reg,
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_capture_validate_and_apply_roundtrip(self):
+        settings = FakeSettings(theme="dark", scope="machine")
+        data = profile.capture_profile("极简模式", settings, self.reg)
+        self.assertEqual(profile.validate_profile(data), [])
+        self.assertEqual(data["name"], "极简模式")
+        self.assertIn("{11111111-1111-1111-1111-111111111111}", data["blocked_user"])
+        self.assertIn("{22222222-2222-2222-2222-222222222222}", data["blocked_machine"])
+        self.assertEqual([x["key"] for x in data["disabled_verbs"]], [r"Software\Classes\Directory\shell\OffVerb"])
+        self.assertEqual([x["verb_key"] for x in data["custom_items"]], ["CMS_aaaaaaaa"])
+        self.assertEqual(data["preferences"], {"theme": "dark", "scope": "machine"})
+
+        # 保存 / 读取
+        path = os.path.join(self.tmp.name, "profiles", "极简模式.json")
+        profile.save_profile_file(path, data)
+        loaded = profile.load_profile_file(path)
+        self.assertEqual(loaded["name"], "极简模式")
+
+        # 改动当前状态：换屏蔽、反转禁用、增删自定义项
+        blocked = registry.BLOCKED_KEY
+        self.reg.set_value_state("user", blocked, "{11111111-1111-1111-1111-111111111111}", False)
+        self.reg.set_raw("user", blocked, "{33333333-3333-3333-3333-333333333333}", "")
+        self.reg.set_value_state("machine", r"Software\Classes\Directory\shell\OffVerb", "LegacyDisable", False)
+        self.reg.set_raw("machine", r"Software\Classes\Directory\shell\OnVerb", "LegacyDisable", "")
+        custom.delete_item(
+            custom.CustomItem("CMS_aaaaaaaa", r"*\shell", "自定义A", 'notepad.exe "%1"'),
+            self.jrn,
+            self.reg,
+        )
+        custom.create_item(
+            custom.CustomItem("CMS_bbbbbbbb", r"*\shell", "方案外自定义", "calc.exe"),
+            self.jrn,
+            self.reg,
+        )
+        settings2 = FakeSettings(theme="light", scope="user")
+
+        jrn2 = journal.Journal(os.path.join(self.tmp.name, "history2.json"), reg=self.reg)
+        report = profile.apply_profile(loaded, settings2, jrn2, self.reg)
+        self.assertEqual(report.errors, [])
+        self.assertIsNotNone(self.reg.get_value("user", blocked, "{11111111-1111-1111-1111-111111111111}"))
+        self.assertIsNone(self.reg.get_value("user", blocked, "{33333333-3333-3333-3333-333333333333}"))
+        self.assertIsNotNone(self.reg.get_value("machine", r"Software\Classes\Directory\shell\OffVerb", "LegacyDisable"))
+        self.assertIsNone(self.reg.get_value("machine", r"Software\Classes\Directory\shell\OnVerb", "LegacyDisable"))
+        self.assertTrue(self.reg.key_exists("user", r"Software\Classes\*\shell\CMS_aaaaaaaa"))
+        self.assertFalse(self.reg.key_exists("user", r"Software\Classes\*\shell\CMS_bbbbbbbb"))
+        self.assertEqual(settings2.data, {"theme": "dark", "scope": "machine"})
+        self.assertEqual(report.preferences_changed, {"theme": "dark", "scope": "machine"})
+        self.assertGreaterEqual(report.blocked_added, 1)
+        self.assertGreaterEqual(report.blocked_removed, 1)
+        self.assertEqual(report.custom_created, 1)
+        self.assertEqual(report.custom_deleted, 1)
+        self.assertEqual(report.verbs_disabled, 1)
+        self.assertEqual(report.verbs_enabled, 1)
+
+        # 再次应用：幂等，无任何变更
+        report2 = profile.apply_profile(loaded, settings2, jrn2, self.reg)
+        self.assertEqual(report2.errors, [])
+        self.assertEqual(
+            (
+                report2.blocked_added,
+                report2.blocked_removed,
+                report2.verbs_enabled,
+                report2.verbs_disabled,
+                report2.custom_created,
+                report2.custom_updated,
+                report2.custom_deleted,
+                report2.preferences_changed,
+            ),
+            (0, 0, 0, 0, 0, 0, 0, {}),
+        )
+
+    def test_invalid_profiles_rejected(self):
+        self.assertEqual(profile.validate_profile({}) != [], True)
+        self.assertTrue(profile.validate_profile({"format": "bad"}))
+        bad = {
+            "format": profile.PROFILE_FORMAT,
+            "version": 1,
+            "name": "坏方案",
+            "blocked_user": "not-list",
+            "disabled_verbs": [{"hive": "bad", "key": "x"}],
+            "custom_items": [{"verb_key": "BADKEY", "base_rel": "bad", "name": "", "command": ""}],
+            "preferences": {"theme": "blue"},
+        }
+        errs = profile.validate_profile(bad)
+        self.assertTrue(any("blocked_user" in e for e in errs))
+        self.assertTrue(any("disabled_verbs" in e for e in errs))
+        self.assertTrue(any("verb_key" in e for e in errs))
+        self.assertTrue(any("theme" in e for e in errs))
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_extract_executable_and_missing_targets(self):
+        self.assertEqual(diagnostics.extract_executable('"C:\\Program Files\\App\\a.exe" "%1"'), r"C:\Program Files\App\a.exe")
+        self.assertEqual(diagnostics.extract_executable("notepad.exe %1"), "notepad.exe")
+        self.assertIsNone(diagnostics.extract_executable(""))
+        v = models.ClassicVerbEntry(
+            hive="machine",
+            location_label="文件夹",
+            key_path=r"Software\Classes\Directory\shell\Broken",
+            verb_key="Broken",
+            display_name="坏命令",
+            raw_name="坏命令",
+            command='"C:\\NoSuchDir_CMS_Test\\missing.exe" "%1"',
+            legacy_disable=False,
+            programmatic_only=False,
+            extended=False,
+            applies_to="",
+            has_shield=False,
+            has_subverbs=False,
+        )
+        h = models.HandlerEntry(
+            hive="machine",
+            base_label="文件夹",
+            base_class="Directory",
+            handler_type="ContextMenuHandlers",
+            handler_type_label="上下文菜单扩展",
+            handler_name="BrokenExt",
+            raw_key_name="BrokenExt",
+            key_path=r"Software\Classes\Directory\shellex\ContextMenuHandlers\BrokenExt",
+            clsid="{44444444-4444-4444-4444-444444444444}",
+            component=r"C:\NoSuchDir_CMS_Test\missing.dll",
+        )
+        issues = diagnostics.diagnose([], [v], [h])
+        cats = [(i.severity, i.category) for i in issues]
+        self.assertIn((diagnostics.SEV_ERROR, "命令路径异常"), cats)
+        self.assertIn((diagnostics.SEV_ERROR, "扩展组件缺失"), cats)
+        self.assertEqual(issues[0].severity, diagnostics.SEV_ERROR)
+
+
+class RegeditOpenTests(unittest.TestCase):
+    """打开注册表编辑器必须走 ShellExecuteW('runas')（regedit 清单要求提权，普通 Popen 会 WinError 740）。"""
+
+    def test_open_regedit_uses_runas_and_sets_lastkey(self):
+        class FakeShell:
+            def __init__(self):
+                self.calls = []
+
+            def ShellExecuteW(self, *args):
+                self.calls.append(args)
+                return 42
+
+        fake = FakeShell()
+        with mock.patch.object(shellutil.registry, "set_value") as set_value, \
+                mock.patch.object(shellutil, "_shell32", fake):
+            ok = shellutil.open_regedit_at("user", r"Software\Classes\*\shell\Test")
+        self.assertTrue(ok)
+        set_value.assert_called_once_with(
+            "user",
+            r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit",
+            "LastKey",
+            r"HKEY_CURRENT_USER\Software\Classes\*\shell\Test",
+        )
+        _hwnd, verb, exe, params, workdir, show = fake.calls[0]
+        self.assertEqual(verb, "runas")
+        self.assertTrue(exe.lower().endswith("regedit.exe"))
+        self.assertIsNone(params)
+        self.assertEqual(show, 1)
+        self.assertEqual(shellutil.get_last_regedit_error(), "")
+
+    def test_open_regedit_failure_reports_reason(self):
+        class FakeShell:
+            def ShellExecuteW(self, *args):
+                return 5  # 用户取消 UAC 或策略拒绝
+
+        with mock.patch.object(shellutil.registry, "set_value"), \
+                mock.patch.object(shellutil, "_shell32", FakeShell()):
+            ok = shellutil.open_regedit_at("user", r"Software\Classes\*\shell\Test")
+        self.assertFalse(ok)
+        self.assertIn("ShellExecuteW", shellutil.get_last_regedit_error())
 
 
 class RelaunchTests(unittest.TestCase):

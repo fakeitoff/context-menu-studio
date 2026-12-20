@@ -21,6 +21,7 @@ from cms import classic, handlers, modern
 from cms.search import (
     KIND_LABELS,
     KIND_ORDER,
+    KIND_RANK,
     KIND_TIPS,
     SearchResult,
     build_results,
@@ -39,8 +40,8 @@ class GlobalSearchPage(BasePage):
     def __init__(self, signals=None, settings=None, parent=None) -> None:
         super().__init__(
             "全局搜索",
-            "不用先分辨它在 Win11 新式还是经典菜单：输入右键菜单中看到的文字、应用名、命令、DLL 或 CLSID，"
-            "一次搜索三层并直接开关。随时按 Ctrl+F 聚焦搜索框。",
+            "不用先分辨它在 Win11 新式还是经典菜单：不输关键词时默认列出全部条目，可按来源与开关状态筛选；"
+            "输入右键菜单中看到的文字、应用名、命令、DLL 或 CLSID 可叠加搜索并直接开关。随时按 Ctrl+F 聚焦搜索框。",
             signals,
             settings,
             parent,
@@ -49,36 +50,40 @@ class GlobalSearchPage(BasePage):
         self.filtered: list[SearchResult] = []
         self._populating = False
 
-        # 工具栏：搜索框 + 来源筛选 + 作用域 + 刷新
+        # 工具栏：搜索框 + 来源筛选 + 开关状态筛选 + 作用域 + 刷新
         toolbar = QHBoxLayout()
-        toolbar.setSpacing(10)
+        toolbar.setSpacing(8)
         self.search = SearchLineEdit(self)
-        self.search.setPlaceholderText("搜索菜单文字 / 应用名 / 命令 / DLL / CLSID，例如 ChatGPT、打开项目、WorkBuddy、7-Zip…")
-        self.search.setMinimumWidth(190)
-        self.search.setMaximumWidth(520)
+        self.search.setPlaceholderText("可留空直接筛选；输入关键词搜索…")
+        self.search.setMinimumWidth(110)
+        self.search.setMaximumWidth(420)
         self.search.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.search.setClearButtonEnabled(True)
         toolbar.addWidget(self.search, 1)
 
         self.type_combo = ComboBox(self)
         self.type_combo.addItems(["全部来源", "Win11 新式", "经典菜单", "Shell 扩展"])
-        self.type_combo.setFixedWidth(122)
+        self.type_combo.setFixedWidth(118)
         toolbar.addWidget(self.type_combo)
+
+        self.state_combo = ComboBox(self)
+        self.state_combo.addItems(["全部状态", "仅已开启", "仅已关闭"])
+        self.state_combo.setFixedWidth(116)
+        toolbar.addWidget(self.state_combo)
 
         self.scope_combo = ComboBox(self)
         self.scope_combo.addItems(["作用域：当前用户", "作用域：所有用户（需管理员）"])
-        self.scope_combo.setFixedWidth(196)
+        self.scope_combo.setFixedWidth(232)
         toolbar.addWidget(self.scope_combo)
 
         self.refresh_btn = TransparentToolButton(FIF.SYNC, self)
         self.refresh_btn.setToolTip("重新扫描三层上下文菜单")
         toolbar.addWidget(self.refresh_btn)
-        toolbar.addStretch(1)
         self.root_layout.addLayout(toolbar)
 
         self.hint_label = CaptionLabel(
-            "来源说明：Win11 新式 = 右键直接显示的圆角菜单；经典菜单 = 右键「显示更多选项」/ Shift+F10；"
-            "Shell 扩展 = 由 shellex 扩展提供的菜单项。",
+            "来源说明：Win11 新式 = 鼠标右键第一层圆角菜单直接显示（无需 Shift）；经典菜单 = 鼠标右键 →「显示更多选项」，"
+            "或按住 Shift 再鼠标右键 / Shift+F10 打开；Shell 扩展 = 只在经典层生效的扩展（菜单项 / 属性页 / 拖放）。",
             self,
         )
         self.hint_label.setWordWrap(True)
@@ -98,8 +103,7 @@ class GlobalSearchPage(BasePage):
             [58, 112, 130, 110, 120],
         )
         self.empty = EmptyState(
-            "输入关键词开始全局搜索：可搜索菜单项文字、应用名、命令、DLL、CLSID。\n"
-            "例如：ChatGPT、打开项目、WorkBuddy、打开 Git、7-Zip。",
+            "当前筛选条件下没有匹配项：可切换来源 / 状态，或清空关键词查看全部条目。",
             self.stack,
         )
         self.stack.addWidget(self.table)
@@ -115,6 +119,7 @@ class GlobalSearchPage(BasePage):
 
         self.search.textChanged.connect(self._apply_filter)
         self.type_combo.currentIndexChanged.connect(self._apply_filter)
+        self.state_combo.currentIndexChanged.connect(self._apply_filter)
         self.refresh_btn.clicked.connect(self._manual_refresh)
         self.table.itemSelectionChanged.connect(self._on_selection)
 
@@ -123,6 +128,12 @@ class GlobalSearchPage(BasePage):
         self.scope_combo.setCurrentIndex(1 if scope == "machine" else 0)
         self._populating = False
         self.scope_combo.currentIndexChanged.connect(self._on_scope_changed)
+
+    def reload_preferences(self) -> None:
+        scope = self.settings.get("scope", "user")
+        self._populating = True
+        self.scope_combo.setCurrentIndex(1 if scope == "machine" else 0)
+        self._populating = False
 
     # ---------- 聚焦 ----------
     def focus_search(self) -> None:
@@ -166,20 +177,30 @@ class GlobalSearchPage(BasePage):
     def _apply_filter(self) -> None:
         query = self.search.text().strip()
         kind = KIND_FILTER.get(self.type_combo.currentIndex())
-        pool = [r for r in self.all_results if kind is None or r.kind == kind]
+        state = self.state_combo.currentIndex()  # 0=全部 1=仅已开启 2=仅已关闭
+
+        def state_ok(res: SearchResult) -> bool:
+            if state == 1:
+                return bool(res.enabled)
+            if state == 2:
+                return not res.enabled
+            return True
 
         if not query:
-            self.filtered = []
-            self.count_label.setText(self._count_text(pool, "共可搜索"))
-            self.stack.setCurrentWidget(self.empty)
-            self.empty.set_text(
-                "输入关键词开始全局搜索：可搜索菜单项文字、应用名、命令、DLL、CLSID。\n"
-                "例如：ChatGPT、打开项目、WorkBuddy、打开 Git、7-Zip（按 Ctrl+F 可随时聚焦这里）。"
-            )
-            self.detail_label.setText("选择一条结果查看它属于哪一层、注册位置与打开方式。")
+            # 不输入关键词时也直接展示全部（按来源 + 开关状态筛选，可单独作为筛选列表使用）
+            shown = [
+                r
+                for r in self.all_results
+                if (kind is None or r.kind == kind) and state_ok(r)
+            ]
+            shown.sort(key=lambda r: (KIND_RANK.get(r.kind, 9), r.title.casefold()))
+            self.filtered = shown
+            self.count_label.setText(self._count_text(self.filtered, "共显示"))
+            self._populate()
             return
 
-        self.filtered = search_results(self.all_results, query, kind)
+        results = search_results(self.all_results, query, kind)
+        self.filtered = [r for r in results if state_ok(r)]
         self.count_label.setText(self._count_text(self.filtered, "命中"))
         self._populate()
 
@@ -206,11 +227,17 @@ class GlobalSearchPage(BasePage):
             self.stack.setCurrentWidget(self.table if self.filtered else self.empty)
             if not self.filtered:
                 query = self.search.text().strip()
-                self.empty.set_text(
-                    f"没有找到与「{query}」匹配的项。\n"
-                    "可尝试更短的关键词、应用名或功能词；Win11 新式菜单的显示文字由应用运行时生成，"
-                    "搜不到原文时可改用应用名 / 动词标识（如 ChatGPT、OpenProject）搜索。"
-                )
+                if query:
+                    self.empty.set_text(
+                        f"没有找到与「{query}」匹配的项（当前来源/状态筛选条件下）。\n"
+                        "可尝试更短的关键词、切换来源或状态筛选；Win11 新式菜单的显示文字由应用运行时生成，"
+                        "搜不到原文时可改用应用名 / 动词标识（如 ChatGPT、OpenProject）搜索。"
+                    )
+                else:
+                    self.empty.set_text(
+                        "当前来源 / 开关状态筛选条件下没有匹配项。\n"
+                        "可将来源切回「全部来源」或将状态切回「全部状态」查看全部条目。"
+                    )
             self.detail_label.setText(
                 "选择一条结果查看它属于哪一层、注册位置与打开方式。"
                 if self.filtered

@@ -45,12 +45,43 @@ class ValueChange:
 
 
 @dataclass
+class KeyChange:
+    """整个注册表键树的创建/删除记录（用于自定义菜单项、作用域迁移）。"""
+
+    hive: str
+    key: str
+    existed_before: bool
+    existed_after: bool
+    snapshot: dict[str, Any] | None = None  # existed_before=True 且被删除时的完整键树快照
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "hive": self.hive,
+            "key": self.key,
+            "existed_before": self.existed_before,
+            "existed_after": self.existed_after,
+            "snapshot": self.snapshot,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "KeyChange":
+        return cls(
+            hive=d["hive"],
+            key=d["key"],
+            existed_before=bool(d.get("existed_before", False)),
+            existed_after=bool(d.get("existed_after", False)),
+            snapshot=d.get("snapshot"),
+        )
+
+
+@dataclass
 class Operation:
     id: str
     time: str
     title: str
     detail: str
     changes: list[ValueChange] = field(default_factory=list)
+    key_changes: list[KeyChange] = field(default_factory=list)
     undone: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +91,7 @@ class Operation:
             "title": self.title,
             "detail": self.detail,
             "changes": [c.to_dict() for c in self.changes],
+            "key_changes": [k.to_dict() for k in self.key_changes],
             "undone": self.undone,
         }
 
@@ -71,6 +103,7 @@ class Operation:
             title=d["title"],
             detail=d.get("detail", ""),
             changes=[ValueChange.from_dict(c) for c in d.get("changes", [])],
+            key_changes=[KeyChange.from_dict(k) for k in d.get("key_changes", [])],
             undone=bool(d.get("undone", False)),
         )
 
@@ -147,7 +180,7 @@ class Journal:
 
     @property
     def active_change_count(self) -> int:
-        return sum(len(op.changes) for op in self.active_ops)
+        return sum(len(op.changes) + len(op.key_changes) for op in self.active_ops)
 
     def export_visible_json(self) -> str:
         return json.dumps([op.to_dict() for op in self.ops], ensure_ascii=False, indent=2)
@@ -176,13 +209,37 @@ class Journal:
         rtype = change.new_type if use_new else change.old_type
         self.reg.set_value_state(change.hive, change.key, change.name, exists, data, rtype)
 
-    def apply(self, title: str, detail: str, changes: list[ValueChange]) -> Operation | None:
-        """依次应用变更；任一步失败则回滚已执行部分并抛出原异常。"""
+    def apply(
+        self,
+        title: str,
+        detail: str,
+        changes: list[ValueChange],
+        key_changes: list[KeyChange] | None = None,
+    ) -> Operation | None:
+        """依次应用变更（先处理键树删除，再写值）；任一步失败则回滚已执行部分并抛出原异常。
+
+        key_changes 中：
+          - existed_before=True → existed_after=False：先抓取键树快照，再删除该键树；
+          - existed_before=False → existed_after=True：不单独动作，由后续值写入自动创建键，
+            撤销时递归删除该键树。
+        """
         changes = [c for c in changes if not self._is_noop(c)]
-        if not changes:
+        key_changes = list(key_changes or [])
+        if not changes and not key_changes:
             return None
+
         applied: list[ValueChange] = []
+        deleted_keys: list[KeyChange] = []
         try:
+            # 1) 需要删除的旧键树：先备份快照再删除
+            for kc in key_changes:
+                if kc.existed_before and not kc.existed_after:
+                    if kc.snapshot is None:
+                        kc.snapshot = self.reg.export_key_tree(kc.hive, kc.key)
+                    if kc.snapshot is not None:
+                        self.reg.delete_key_tree(kc.hive, kc.key)
+                        deleted_keys.append(kc)
+            # 2) 值变更（包含向新建键写入内容）
             for change in changes:
                 self._apply_state(change, use_new=True)
                 applied.append(change)
@@ -192,13 +249,26 @@ class Journal:
                     self._apply_state(change, use_new=False)
                 except Exception:
                     pass
+            for kc in reversed(deleted_keys):
+                try:
+                    self.reg.restore_key_tree(kc.hive, kc.key, kc.snapshot)
+                except Exception:
+                    pass
+            for kc in reversed(key_changes):
+                if not kc.existed_before and kc.existed_after:
+                    try:
+                        self.reg.delete_key_tree(kc.hive, kc.key)
+                    except Exception:
+                        pass
             raise
+
         op = Operation(
             id=uuid.uuid4().hex[:12],
             time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             title=title,
             detail=detail,
             changes=changes,
+            key_changes=key_changes,
         )
         self.ops.append(op)
         self.save()
@@ -221,12 +291,27 @@ class Journal:
         if op is None or op.undone:
             return
         reverted: list[ValueChange] = []
+        undone_keys: list[KeyChange] = []
         try:
             for change in reversed(op.changes):
                 self._apply_state(change, use_new=False)
                 reverted.append(change)
+            for kc in reversed(op.key_changes):
+                if kc.existed_before and not kc.existed_after:
+                    self.reg.restore_key_tree(kc.hive, kc.key, kc.snapshot)
+                elif not kc.existed_before and kc.existed_after:
+                    self.reg.delete_key_tree(kc.hive, kc.key)
+                undone_keys.append(kc)
         except Exception:
             # 回滚本次撤销中已恢复的项，保持“要么全撤销，要么不变”
+            for kc in reversed(undone_keys):
+                try:
+                    if kc.existed_before and not kc.existed_after:
+                        self.reg.delete_key_tree(kc.hive, kc.key)
+                    elif not kc.existed_before and kc.existed_after:
+                        self.reg.restore_key_tree(kc.hive, kc.key, kc.snapshot)
+                except Exception:
+                    pass
             for change in reversed(reverted):
                 try:
                     self._apply_state(change, use_new=True)

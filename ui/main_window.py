@@ -23,6 +23,7 @@ from ui.pages.classic import ClassicPage
 from ui.pages.handlers import HandlersPage
 from ui.pages.modern import ModernPage
 from ui.pages.overview import OverviewPage
+from ui.pages.profiles import ProfilesPage
 from ui.pages.search import GlobalSearchPage
 from ui.pages.settings import SettingsPage
 from ui.settings import AppSettings
@@ -69,6 +70,7 @@ class MainWindow(FluentWindow):
         self.classic_page = ClassicPage(self.signals, self.settings, self)
         self.handlers_page = HandlersPage(self.signals, self.settings, self)
         self.backup_page = BackupPage(self.signals, self.settings, self)
+        self.profiles_page = ProfilesPage(self.signals, self.settings, self)
         self.settings_page = SettingsPage(self.signals, self.settings, self)
 
         self.addSubInterface(self.overview_page, FIF.HOME, "总览")
@@ -77,6 +79,7 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.classic_page, FIF.MENU, "经典上下文菜单")
         self.addSubInterface(self.handlers_page, FIF.DEVELOPER_TOOLS, "Shell 扩展")
         self.addSubInterface(self.backup_page, FIF.HISTORY, "备份与恢复")
+        self.addSubInterface(self.profiles_page, FIF.LIBRARY, "方案与诊断")
         self.addSubInterface(
             self.settings_page, FIF.SETTING, "设置", NavigationItemPosition.BOTTOM
         )
@@ -88,6 +91,7 @@ class MainWindow(FluentWindow):
             self.classic_page,
             self.handlers_page,
             self.backup_page,
+            self.profiles_page,
             self.settings_page,
         ]
         self.signals.data_changed.connect(self._on_data_changed)

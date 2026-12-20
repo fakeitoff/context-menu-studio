@@ -20,6 +20,7 @@ from qfluentwidgets import (
     SwitchButton,
     TableWidget,
     TitleLabel,
+    TransparentToolButton,
 )
 
 
@@ -64,6 +65,23 @@ class SwitchCell(QWidget):
         self.switch.setChecked(bool(checked))
         self._snap_indicator()
         self.switch.blockSignals(False)
+
+
+class MenuCell(QWidget):
+    """表格行尾的「更多」按钮单元格。"""
+
+    clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 8, 2)
+        layout.setAlignment(Qt.AlignCenter)
+        self.button = TransparentToolButton(FIF.MORE, self)
+        self.button.setFixedSize(30, 30)
+        self.button.setToolTip("更多操作")
+        self.button.clicked.connect(self.clicked.emit)
+        layout.addWidget(self.button, 0, Qt.AlignCenter)
 
 
 class EmptyState(QWidget):
@@ -252,7 +270,7 @@ def setup_table(
     table.verticalHeader().setDefaultSectionSize(50)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
-    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setSelectionMode(QAbstractItemView.ExtendedSelection)
     table.setWordWrap(False)
     table.setTextElideMode(Qt.ElideRight)
     table.setShowGrid(False)

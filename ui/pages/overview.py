@@ -64,10 +64,10 @@ class OverviewPage(BasePage):
         info_icon.setFixedSize(22, 22)
         info_layout.addWidget(info_icon, 0, Qt.AlignTop)
         info_text = BodyLabel(
-            "Win11 的上下文菜单分两层：默认的圆角「新式上下文菜单」由 MSIX 应用清单声明"
-            "（例如 ChatGPT 的「Open project in ChatGPT」），旧的「显示更多选项」由注册表 shell\\verb 与 "
-            "shellex 扩展决定。本工具两层都能扫描和管理；每次改动先记录原值，可逐条撤销或一键还原，"
-            "不删除任何注册表键或文件。",
+            "Win11 的上下文菜单分两层：默认的圆角「新式上下文菜单」直接鼠标右键就会出现，由 MSIX 应用清单声明"
+            "（例如 ChatGPT 的「Open project in ChatGPT」）；旧版「经典菜单」需要 鼠标右键 →「显示更多选项」，"
+            "或按住 Shift 再鼠标右键 / 按 Shift+F10 才会打开，由注册表 shell\\verb 与 Shell 扩展（shellex）决定。"
+            "本工具两层都能扫描和管理；每次改动先记录原值，可逐条撤销或一键还原，不删除系统原有注册表键或文件。",
             info_card,
         )
         info_text.setWordWrap(True)

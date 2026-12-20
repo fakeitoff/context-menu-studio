@@ -127,8 +127,9 @@ class SettingsPage(BasePage):
             "（shell\\verb 与 shellex 扩展处理器），并统一提供备份、撤销与全部还原。",
         )
         about_mech = BodyLabel(
-            "工作原理：新式上下文菜单与 Shell 扩展处理器通过在 Shell Extensions\\Blocked 列表写入 {CLSID} 屏蔽；"
-            "经典上下文菜单项通过写入 LegacyDisable 隐藏、通过清理 LegacyDisable / ProgrammaticAccessOnly 恢复。"
+            "菜单分层：新式上下文菜单直接鼠标右键就显示；经典菜单与 Shell 扩展（shellex）需要 鼠标右键 →「显示更多选项」，"
+            "或按住 Shift 再鼠标右键 / Shift+F10 才会出现。新式项与 Shell 扩展处理器通过在 Shell Extensions\\Blocked 列表"
+            "写入 {CLSID} 屏蔽；经典上下文菜单项通过写入 LegacyDisable 隐藏、通过清理 LegacyDisable / ProgrammaticAccessOnly 恢复。"
             "所有修改都会先记录原值，写入中断时自动回滚。本工具不删除注册表键或文件、不安装服务、不联网。",
             card_about,
         )

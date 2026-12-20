@@ -1,7 +1,10 @@
 """数据模型：新式上下文菜单项、经典上下文菜单项、Shell 扩展处理器。"""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+
+CUSTOM_VERB_RE = re.compile(r"^CMS_[0-9a-f]{8}$")
 
 TYPE_LABELS = {
     "Directory": "文件夹",
@@ -124,6 +127,12 @@ class ClassicVerbEntry:
     has_shield: bool
     has_subverbs: bool
     depth: int = 0  # 0=一级菜单，>0=子菜单内部项
+    icon: str = ""  # Icon 值（自定义菜单项编辑时使用）
+
+    @property
+    def is_custom(self) -> bool:
+        """是否为本工具创建的自定义菜单项（注册表项名以 CMS_ 开头，用户级）。"""
+        return self.hive == "user" and bool(CUSTOM_VERB_RE.match(self.verb_key or ""))
 
     @property
     def enabled(self) -> bool:

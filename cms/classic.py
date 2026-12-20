@@ -93,6 +93,7 @@ def _walk_verb(
             has_shield=reg.get_value(hive, key_path, "HasLUAShield") is not None,
             has_subverbs=bool(children),
             depth=depth,
+            icon=_read_icon(hive, key_path, reg),
         )
     )
 
@@ -111,6 +112,13 @@ def _walk_verb(
 
 def _applies_to(hive: str, key_path: str, reg=registry) -> str:
     item = reg.get_value(hive, key_path, "AppliesTo")
+    if item and isinstance(item[0], str):
+        return item[0].strip()
+    return ""
+
+
+def _read_icon(hive: str, key_path: str, reg=registry) -> str:
+    item = reg.get_value(hive, key_path, "Icon")
     if item and isinstance(item[0], str):
         return item[0].strip()
     return ""
