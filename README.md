@@ -24,7 +24,7 @@ Windows 11 可视化上下文菜单管理工具（Python + PySide6 + QFluentWidg
 - **主题**：只保留浅色（白色）与深色（黑色）两种，首次运行按系统当前明暗初始化，之后记住选择。
 - **弹性布局与窗口记忆**：窗口可自由拉伸（最小 960×600），表格多列自适应；关闭或调整后记住位置、尺寸和最大化状态，下次恢复；若记忆位置已跑到屏幕外会自动重置到主屏居中。
 - **缩放适配**：Qt6 高 DPI + PassThrough 取整策略，适配 125%、150% 等系统缩放。
-- **刷新与提权**：一键重启资源管理器；修改「所有用户」作用域或系统级（HKLM）项目时，可点击「以管理员身份重启」弹出 UAC 提权，成功后回到当前页面（也可以在 `启动.bat` 上选择「以管理员身份运行」）。
+- **刷新与提权**：一键重启资源管理器；修改「所有用户」作用域或系统级（HKLM）项目时，可点击「以管理员身份重启」弹出 UAC 提权，成功后回到当前页面（也可以在 `Start.bat` 上选择「以管理员身份运行」）。
 
 ## 内置运行时与启动方式（推荐发布方式）
 
@@ -32,7 +32,7 @@ Windows 11 可视化上下文菜单管理工具（Python + PySide6 + QFluentWidg
 
 | 启动入口 | 行为 |
 | --- | --- |
-| `启动.bat`（唯一入口） | 优先使用内置 `runtime\python\pythonw.exe`；缺失时回退系统 Python。需要查看报错时，可临时在命令行运行 `runtime\python\python.exe app.py` |
+| `Start.bat`（唯一入口） | 优先使用内置 `runtime\python\pythonw.exe`；缺失时回退系统 Python。需要查看报错时，可临时在命令行运行 `runtime\python\python.exe app.py` |
 
 ### 构建内置运行时
 
@@ -62,15 +62,16 @@ python tools\package_release.py --version 1.0.0 --out D:\pkgs\my.zip
 
 - zip 包含：源码、文档、图标、`启动*.bat`、`runtime\`（若已构建）；
 - zip 不包含：`data\`（用户运行数据）、`.git\`、`tests\_runtime\`、`__pycache__` 等运行产物；
-- 手动打包同理：在项目目录选中全部内容（或运行上面脚本），**排除 `data\`、`.git\`、`tests\_runtime\`、`__pycache__` 后**压缩为 zip 即可；用户解压后双击 `启动.bat` 使用，升级时保留其 `data\` 目录即可。
-- **下载后首次运行的安全提示**：从网上下载的 zip 解压出的文件会带 Windows“来自网络”标记（Mark of the Web），双击 `启动.bat` 可能弹出“打开文件-安全警告”。任选其一解除：
+- 手动打包同理：在项目目录选中全部内容（或运行上面脚本），**排除 `data\`、`.git\`、`tests\_runtime\`、`__pycache__` 后**压缩为 zip 即可；用户解压后双击 `Start.bat` 使用，升级时保留其 `data\` 目录即可。
+- **zip 内所有文件名均为 ASCII**（启动器为 `Start.bat`）：部分解压工具会忽略 zip 的 UTF-8 文件名标志并把非 ASCII 文件名解成乱码，因此打包内容不使用中文文件名。
+- **下载后首次运行的安全提示**：从网上下载的 zip 解压出的文件会带 Windows“来自网络”标记（Mark of the Web），双击 `Start.bat` 可能弹出“打开文件-安全警告”。任选其一解除：
   - 解压前：右键 zip → 属性 → 勾选「解除锁定」→ 确定，再解压；
   - 解压后：在解压目录执行一次 PowerShell 命令批量解除（无需管理员）：
     ```powershell
     Get-ChildItem -Recurse -File | Unblock-File
     ```
-  - 或右键单个 `启动.bat` → 属性 → 勾选「解除锁定」。
-  - 说明：`.bat` 批处理本身无法数字签名，该提示与程序是否可信无关，仅是 Windows 对“来自网络文件”的通用确认；也可以在命令行里运行 `cmd /c 启动.bat`，不会弹此提示。
+  - 或右键单个 `Start.bat` → 属性 → 勾选「解除锁定」。
+  - 说明：`.bat` 批处理本身无法数字签名，该提示与程序是否可信无关，仅是 Windows 对“来自网络文件”的通用确认；也可以在命令行里运行 `cmd /c Start.bat`，不会弹此提示。
 
 ## 环境要求与安装（系统 Python 开发模式）
 
@@ -104,7 +105,7 @@ python -m pip install -r requirements.txt
 :: 3. 检查依赖是否就绪（打印 deps OK 即可；qfluentwidgets 若打印一行推广提示属正常）
 python -c "import PySide6, qfluentwidgets; print('deps OK')"
 
-:: 4. 启动（也可直接双击 启动.bat）
+:: 4. 启动（也可直接双击 Start.bat）
 python app.py
 ```
 
@@ -152,7 +153,7 @@ trusted-host = mirrors.aliyun.com
 
 ### 日常运行
 
-双击 `启动.bat`（纯 ASCII 批处理，通过 `pythonw` 启动、无控制台窗口），或命令行执行 `python app.py`。
+双击 `Start.bat`（纯 ASCII 批处理，通过 `pythonw` 启动、无控制台窗口），或命令行执行 `python app.py`。
 
 ## 数据保存位置
 

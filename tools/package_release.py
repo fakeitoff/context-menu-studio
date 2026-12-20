@@ -70,10 +70,14 @@ def main() -> int:
         print("       如需内置运行时，请先执行：python tools\\build_runtime.py")
 
     files = [p for p in sorted(ROOT.rglob("*")) if p.is_file() and not should_skip(p)]
+
+    # zip 内所有文件名均为 ASCII（启动器为 Start.bat），任何解压工具/系统区域设置都不会乱码；
+    # 条目路径统一使用正斜杠，避免个别解压器把反斜杠当文件名一部分。
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for p in files:
             rel = p.relative_to(ROOT)
-            zf.write(p, Path("ContextMenuStudio") / rel)
+            arcname = (Path("ContextMenuStudio") / rel).as_posix()
+            zf.write(p, arcname)
 
     size_mb = out_path.stat().st_size / 1048576.0
     print(f"已生成：{out_path}")

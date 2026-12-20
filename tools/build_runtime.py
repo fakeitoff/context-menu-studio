@@ -287,7 +287,7 @@ def build(args) -> int:
     print(f"软件版本：v{manifest['app_version']} | Python {py_ver} | {dist_name}")
     print("依赖：" + "、".join(f"{k} {v}" for k, v in manifest["packages"].items()))
     print(f"体积：runtime 合计 {dir_size_mb(RUNTIME):.1f} MB（python {dir_size_mb(RUNTIME_PY):.1f} MB）")
-    print("启动方式：启动.bat（默认优先内置项目环境，缺失时回退系统 Python）")
+    print("启动方式：Start.bat（默认优先内置项目环境，缺失时回退系统 Python）")
     return 0
 
 

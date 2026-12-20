@@ -1,6 +1,6 @@
 """ContextMenu Studio（上下文菜单工作台）入口。
 
-双击「启动.bat」或运行：python app.py
+双击「Start.bat」或运行：python app.py
 开发/验证参数：
   --page modern                     启动时直接打开指定页面
   --screenshot out.png              截取指定页面后自动退出（配合 --screenshot-page）
