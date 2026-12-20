@@ -96,6 +96,8 @@ def _walk_verb(
             depth=depth,
             icon=_read_icon(hive, key_path, reg),
             parent_key_path=parent_key_path,
+            position=_read_position(hive, key_path, reg),
+            command_flags=_read_command_flags(hive, key_path, reg),
         )
     )
 
@@ -125,6 +127,20 @@ def _read_icon(hive: str, key_path: str, reg=registry) -> str:
     if item and isinstance(item[0], str):
         return item[0].strip()
     return ""
+
+
+def _read_position(hive: str, key_path: str, reg=registry) -> str:
+    item = reg.get_value(hive, key_path, "Position")
+    if item and isinstance(item[0], str):
+        return item[0].strip()
+    return ""
+
+
+def _read_command_flags(hive: str, key_path: str, reg=registry) -> int:
+    item = reg.get_value(hive, key_path, "CommandFlags")
+    if item and isinstance(item[0], int):
+        return item[0]
+    return 0
 
 
 def scan_verbs(reg=registry) -> list[ClassicVerbEntry]:

@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout
 
 from qfluentwidgets import (
+    ComboBox,
     BodyLabel,
     CaptionLabel,
     CheckBox,
@@ -446,6 +447,21 @@ class EditClassicDialog(MessageBoxBase):
         self.shield_check.setChecked(entry.has_shield)
         self.viewLayout.addWidget(self.shield_check)
 
+        self.viewLayout.addWidget(BodyLabel("菜单位置排序", self))
+        self.position_combo = ComboBox(self)
+        self.position_combo.addItems(["（默认排序）", "Top（置顶）", "Bottom（置底）"])
+        if entry.position == "Top":
+            self.position_combo.setCurrentIndex(1)
+        elif entry.position == "Bottom":
+            self.position_combo.setCurrentIndex(2)
+        self.viewLayout.addWidget(self.position_combo)
+
+        self.viewLayout.addWidget(BodyLabel("AppliesTo 条件（可选）", self))
+        self.applies_edit = LineEdit(self)
+        self.applies_edit.setText(entry.applies_to)
+        self.applies_edit.setPlaceholderText('例如 System.FileExtension:==".pdf"（留空=不限）')
+        self.viewLayout.addWidget(self.applies_edit)
+
         self.yesButton.setText("保存")
         self.cancelButton.setText("取消")
 
@@ -455,10 +471,19 @@ class EditClassicDialog(MessageBoxBase):
         if not name or not cmd:
             _dialog_error(self, "名称和命令不能为空。")
             return False
+        pos = self.position_combo.currentText()
+        if pos.startswith("Top"):
+            pos_val = "Top"
+        elif pos.startswith("Bottom"):
+            pos_val = "Bottom"
+        else:
+            pos_val = ""
         self.result = {
             "name": name, "command": cmd,
             "icon": self.icon_edit.text().strip(),
             "extended": self.extended_check.isChecked(),
             "shield": self.shield_check.isChecked(),
+            "position": pos_val,
+            "applies_to": self.applies_edit.text().strip(),
         }
         return True

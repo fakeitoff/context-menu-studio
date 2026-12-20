@@ -82,12 +82,53 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--screenshot-page", choices=PAGE_CHOICES, default="overview")
     parser.add_argument("--screenshot-delay", type=int, default=1500)
     parser.add_argument("--screenshot-size", default=None, help="截图窗口逻辑尺寸，例如 980x680")
+    parser.add_argument("--export-profile", default=None, help="导出当前配置方案到 JSON 文件（CLI 模式）")
+    parser.add_argument("--apply-profile", default=None, help="应用指定配置方案 JSON 文件（CLI 模式）")
+    parser.add_argument("--scan-report", default=None, help="扫描结果导出为 JSON 报告（CLI 模式）")
     args, _unknown = parser.parse_known_args(argv)
     return args
 
 
+def _cli_main(args) -> int:
+    """无界面模式：导出/应用方案、扫描报告。"""
+    import json as _json
+    if args.export_profile:
+        from cms import classic as _cls, profile as _prof
+        data = _prof.capture_profile("CLI导出", {"theme": "light", "scope": "user", "get": lambda k, d=None: d}, verbs=_cls.scan_verbs())
+        with open(args.export_profile, "w", encoding="utf-8") as fh:
+            _json.dump(data, fh, ensure_ascii=False, indent=2)
+        print(f"方案已导出：{args.export_profile}")
+        return 0
+    if args.apply_profile:
+        from cms import journal as _jrn, profile as _prof
+        data = _prof.load_profile_file(args.apply_profile)
+        jrn = _jrn.Journal()
+        report = _prof.apply_profile(data, {"theme": "light", "scope": "user", "get": lambda k, d=None: d, "set": lambda k, v: None}, jrn)
+        print(report.summary())
+        if report.errors:
+            return 1
+        return 0
+    if args.scan_report:
+        from cms import classic as _cls, diagnostics as _diag, handlers as _hd, modern as _md
+        modern_entries = _md.scan_modern()
+        verbs = _cls.scan_verbs()
+        ext_entries = _hd.scan_handlers()
+        issues = _diag.diagnose(modern_entries, verbs, ext_entries)
+        report = {
+            "modern": len(modern_entries), "classic": len(verbs), "handlers": len(ext_entries),
+            "issues": [{"severity": i.severity, "layer": i.layer, "category": i.category, "title": i.title, "detail": i.detail} for i in issues],
+        }
+        with open(args.scan_report, "w", encoding="utf-8") as fh:
+            _json.dump(report, fh, ensure_ascii=False, indent=2)
+        print(f"扫描报告已导出：{args.scan_report}（{len(issues)} 项发现）")
+        return 0
+    return -1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.export_profile or args.apply_profile or args.scan_report:
+        return _cli_main(args)
 
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ContextMenuStudio.App")

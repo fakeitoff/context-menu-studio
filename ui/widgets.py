@@ -274,8 +274,15 @@ def setup_table(
     table.setAlternatingRowColors(True)
     try:
         from qfluentwidgets import isDarkTheme
-        alt = "#2b2b2b" if isDarkTheme() else "#f5f5f5"
-        table.setStyleSheet(f"QTableWidget {{ alternate-background-color: {alt}; }}")
+        from PySide6.QtGui import QPalette, QColor
+        pal = table.palette()
+        if isDarkTheme():
+            pal.setColor(QPalette.ColorRole.Base, QColor("#1f1f1f"))
+            pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#2b2b2b"))
+        else:
+            pal.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+            pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#f5f5f5"))
+        table.setPalette(pal)
     except Exception:
         pass
     table.setWordWrap(False)

@@ -25,6 +25,7 @@ from cms import classic, custom, journal, scope
 from cms.models import ClassicVerbEntry
 from ui import actions
 from ui.dialogs import CustomItemDialog, EditClassicDialog, ScopeDialog
+from ui.scan_worker import ScanWorker
 from ui.pages.base import BasePage
 from ui.widgets import (
     EmptyState,
@@ -122,21 +123,20 @@ class ClassicPage(BasePage):
         self.tree.setHeaderLabels(["菜单项", "状态"])
         self.tree.setColumnWidth(0, 500)
         self.tree.setColumnWidth(1, 80)
-        self.tree.setAlternatingRowColors(True)
+        self.tree.setAlternatingRowColors(False)  # 树用层级底色而非交替行
         self.tree.itemDoubleClicked.connect(self._on_tree_double_click)
-        # 交替行颜色 + 层级底色（区分 L0/L1/L2）
+        # 层级底色（区分 L0/L1/L2）——用 QPalette 设底色，不用 stylesheet 避免覆盖 Fluent 主题
+        from PySide6.QtGui import QPalette, QColor
+        pal = self.tree.palette()
         if isDarkTheme():
-            alt_bg = "#2b2b2b"
-            lvl_colors = {0: "#333333", 1: "#2e2e2e", 2: "#282828"}
-            group_bg = "#3a3a3a"
+            lvl_colors = {0: "#2d2d2d", 1: "#272727", 2: "#222222"}
+            group_bg = QColor("#3a3a3a")
+            pal.setColor(QPalette.ColorRole.Base, QColor("#1f1f1f"))
         else:
-            alt_bg = "#f5f5f5"
             lvl_colors = {0: "#ffffff", 1: "#f0f4f8", 2: "#e8eef4"}
-            group_bg = "#dde4ec"
-        self.tree.setStyleSheet(
-            f"QTreeWidget {{ alternate-background-color: {alt_bg}; }}"
-            "QTreeWidget::item { padding: 3px 4px; }"
-        )
+            group_bg = QColor("#dde4ec")
+            pal.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+        self.tree.setPalette(pal)
         self._tree_bg_colors = lvl_colors
         self._tree_group_bg = group_bg
         self.stack.addWidget(self.tree)
@@ -165,11 +165,16 @@ class ClassicPage(BasePage):
 
     # ---------- 数据 ----------
     def refresh(self) -> None:
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            self.entries = classic.scan_verbs()
-        finally:
-            QApplication.restoreOverrideCursor()
+        self.count_label.setText("后台扫描中…")
+        self._scan_worker = ScanWorker(classic.scan_verbs)
+        self._scan_worker.scan_done.connect(self._on_scan_done)
+        self._scan_worker.start()
+
+    def _on_scan_done(self, result) -> None:
+        if isinstance(result, Exception):
+            self.notify_error("扫描失败", str(result))
+            return
+        self.entries = result
         self._apply_filter()
 
     def _manual_refresh(self) -> None:
@@ -429,9 +434,6 @@ class ClassicPage(BasePage):
 
     # ---------- 编辑现有经典菜单项 ----------
     def _edit_existing(self, entry) -> None:
-        if entry.hive == "machine":
-            self.notify_info("系统级项目", "系统级（HKLM）经典项需要管理员权限才能编辑。请以管理员身份重启后再试。")
-            return
         dlg = EditClassicDialog(self.window(), entry)
         if not dlg.exec() or not dlg.result:
             return
@@ -449,15 +451,23 @@ class ClassicPage(BasePage):
                 cur = reg_mod.get_value(entry.hive, entry.key_path, value_name)
                 changes.append(journal.make_change(entry.hive, entry.key_path, value_name, True, new_val, winreg.REG_SZ, reg=reg_mod))
         # Extended / HasLUAShield / 删除旧 Icon
-        for vn, had in (("Extended", entry.extended), ("HasLUAShield", entry.has_shield)):
-            want = res.get(vn.lower().replace("hasluashield", "shield"), None)
-            if vn == "HasLUAShield":
-                want = res["shield"]
+        for vn, had, want in [
+            ("Extended", entry.extended, res["extended"]),
+            ("HasLUAShield", entry.has_shield, res["shield"]),
+            ("Position", entry.position, res["position"]),
+            ("AppliesTo", entry.applies_to, res["applies_to"]),
+        ]:
+            cur = reg_mod.get_value(entry.hive, entry.key_path, vn)
+            if vn in ("Position", "AppliesTo"):
+                if want and cur is None:
+                    changes.append(journal.make_change(entry.hive, entry.key_path, vn, True, want, winreg.REG_SZ, reg=reg_mod))
+                elif not want and cur is not None:
+                    changes.append(journal.make_change(entry.hive, entry.key_path, vn, False, reg=reg_mod))
+                elif want and cur is not None and cur[0] != want:
+                    changes.append(journal.make_change(entry.hive, entry.key_path, vn, True, want, winreg.REG_SZ, reg=reg_mod))
             else:
-                want = res["extended"]
-            cur_exists = reg_mod.get_value(entry.hive, entry.key_path, vn) is not None
-            if had != want:
-                changes.append(journal.make_change(entry.hive, entry.key_path, vn, want, "", winreg.REG_SZ, reg=reg_mod))
+                if had != want:
+                    changes.append(journal.make_change(entry.hive, entry.key_path, vn, want, "", winreg.REG_SZ, reg=reg_mod))
         if not changes:
             self.notify_info("未做修改", "内容与原值相同。")
             return
