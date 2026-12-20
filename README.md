@@ -2,6 +2,8 @@
 
 Windows 11 可视化上下文菜单管理工具（Python + PySide6 + QFluentWidgets，Fluent 风格）。同时管理 **Win11 新式上下文菜单**（MSIX 应用清单声明，如 ChatGPT 的「Open project in ChatGPT」）、**经典 `shell\verb` 上下文菜单项** 与 **Shell 扩展处理器（shellex）**。
 
+**当前版本：v1.0.0**（版本号定义在 `cms/__init__.py`，标题栏与设置页“关于”同步显示）。
+
 所有修改只使用系统官方可逆机制（Blocked 列表、LegacyDisable / ProgrammaticAccessOnly，以及自定义项的独立键树快照），写入前自动记录原值，支持逐条撤销、一键还原；不删除任何系统原有的注册表键或文件（自定义项删除前保存完整键树快照，可撤销恢复）；不装服务、不联网。
 
 ## 界面
@@ -24,7 +26,55 @@ Windows 11 可视化上下文菜单管理工具（Python + PySide6 + QFluentWidg
 - **缩放适配**：Qt6 高 DPI + PassThrough 取整策略，适配 125%、150% 等系统缩放。
 - **刷新与提权**：一键重启资源管理器；修改「所有用户」作用域或系统级（HKLM）项目时，可点击「以管理员身份重启」弹出 UAC 提权，成功后回到当前页面（也可以在 `启动.bat` 上选择「以管理员身份运行」）。
 
-## 环境要求与安装
+## 内置运行时与启动方式（推荐发布方式）
+
+使用 **uv** 构建的项目专属便携 Python（python-build-standalone 完整 CPython 3.11.16）+ 项目依赖，全部放在 `runtime\python\`，与系统 Python 完全隔离，可随目录整体搬移。
+
+| 启动入口 | 行为 |
+| --- | --- |
+| `启动.bat`（唯一入口） | 优先使用内置 `runtime\python\pythonw.exe`；缺失时回退系统 Python。需要查看报错时，可临时在命令行运行 `runtime\python\python.exe app.py` |
+
+### 构建内置运行时
+
+前置条件：安装 [uv](https://docs.astral.sh/uv/)（如 `winget install --id=astral-sh.uv -e` 或 `python -m pip install uv`）。构建脚本会：
+
+1. 用 uv 下载便携完整 CPython 3.11.16 到 `runtime\python\`（python-build-standalone 发行包）；
+2. 用 uv pip 从 **阿里云 PyPI 镜像** 安装 `requirements.txt` 依赖到该独立环境（可 `--index` 更换镜像）；
+3. 移除未使用的 `PySide6-Addons / WebEngine / PDF`（恢复 Essentials 共享文件），显著减小体积；
+4. 写入 `runtime\manifest.json`（软件版本、Python 与依赖版本、构建时间）。
+
+```bat
+python tools\build_runtime.py                 # 默认构建（约 300+ MB，已按需精简）
+python tools\build_runtime.py --full-addons   # 保留完整 PySide6 组件（体积大很多）
+python tools\build_runtime.py --index https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+- 构建缓存/临时目录在项目内 `tests\_runtime\uv_cache`、`tests\_runtime\tmp`，不写系统临时目录；
+- `runtime\` 体积较大，**不提交 Git**（已忽略）；用户数据仍在 `data\`，与运行时无关；
+- 从全局 Python `site-packages` 直接复制依赖也可行（相同 Python 3.11 x64、同版本 PySide6 时），但容易混入无关包或路径问题；构建脚本用 uv + 镜像更干净，依赖下载本身只需数秒。
+
+### 发布打包
+
+```bat
+python tools\package_release.py               # 生成 release\ContextMenuStudio-v1.0.0-win64.zip
+python tools\package_release.py --version 1.0.0 --out D:\pkgs\my.zip
+```
+
+- zip 包含：源码、文档、图标、`启动*.bat`、`runtime\`（若已构建）；
+- zip 不包含：`data\`（用户运行数据）、`.git\`、`tests\_runtime\`、`__pycache__` 等运行产物；
+- 手动打包同理：在项目目录选中全部内容（或运行上面脚本），**排除 `data\`、`.git\`、`tests\_runtime\`、`__pycache__` 后**压缩为 zip 即可；用户解压后双击 `启动.bat` 使用，升级时保留其 `data\` 目录即可。
+- **下载后首次运行的安全提示**：从网上下载的 zip 解压出的文件会带 Windows“来自网络”标记（Mark of the Web），双击 `启动.bat` 可能弹出“打开文件-安全警告”。任选其一解除：
+  - 解压前：右键 zip → 属性 → 勾选「解除锁定」→ 确定，再解压；
+  - 解压后：在解压目录执行一次 PowerShell 命令批量解除（无需管理员）：
+    ```powershell
+    Get-ChildItem -Recurse -File | Unblock-File
+    ```
+  - 或右键单个 `启动.bat` → 属性 → 勾选「解除锁定」。
+  - 说明：`.bat` 批处理本身无法数字签名，该提示与程序是否可信无关，仅是 Windows 对“来自网络文件”的通用确认；也可以在命令行里运行 `cmd /c 启动.bat`，不会弹此提示。
+
+## 环境要求与安装（系统 Python 开发模式）
+
+> 说明：使用内置运行时（`runtime\python`）的发布包用户可跳过本节；本节面向直接用系统 Python 运行/开发的场景。
 
 ### 需要安装的环境
 

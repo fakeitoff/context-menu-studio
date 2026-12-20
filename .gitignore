@@ -11,6 +11,11 @@ dist/
 .venv/
 venv/
 
+# 内置运行时（便携 Python + uv 隔离环境，体积大，仅随发布 zip 分发，不进 Git）
+runtime/
+release/
+*.zip
+
 # 测试运行产物（单元测试临时数据 / 界面自测截图，只写入项目内此目录）
 tests/_runtime/
 

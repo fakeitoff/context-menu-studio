@@ -22,6 +22,13 @@ PAGE_CHOICES = ["overview", "search", "modern", "classic", "handlers", "backup",
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ContextMenuStudio", add_help=True)
+    try:
+        from cms import __version__ as _ver
+    except Exception:
+        _ver = "1.0.0"
+    parser.add_argument(
+        "--version", action="version", version=f"ContextMenu Studio {_ver} (上下文菜单工作台)"
+    )
     parser.add_argument("--page", choices=PAGE_CHOICES, default=None, help="启动后打开的页面")
     parser.add_argument("--screenshot", default=None, help="截取窗口保存到指定 PNG 后退出")
     parser.add_argument("--screenshot-page", choices=PAGE_CHOICES, default="overview")

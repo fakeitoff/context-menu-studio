@@ -17,7 +17,7 @@ from qfluentwidgets import (
     setTheme,
 )
 
-from cms import APP_NAME, APP_NAME_CN, paths
+from cms import APP_NAME, APP_NAME_CN, __version__, paths
 from ui.pages.backup import BackupPage
 from ui.pages.classic import ClassicPage
 from ui.pages.handlers import HandlersPage
@@ -43,7 +43,7 @@ class MainWindow(FluentWindow):
         setTheme(THEME_MAP.get(settings.get("theme", "light"), Theme.LIGHT))
         super().__init__()
         self.setObjectName("mainWindow")
-        self.setWindowTitle(f"{APP_NAME} · {APP_NAME_CN}")
+        self.setWindowTitle(f"{APP_NAME} v{__version__} · {APP_NAME_CN}")
         self.signals = AppSignals(self)
         self.settings = settings
 
