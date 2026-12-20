@@ -24,7 +24,7 @@ CLASSIC_LOCATIONS: list[tuple[str, str]] = [
     ("文件夹(通用)", r"Folder\shell"),
 ]
 
-MAX_DEPTH = 1  # 0=一级菜单，1=子菜单内部项
+MAX_DEPTH = 2  # 0=一级菜单，1=二级子菜单内部项，2=三级子菜单内部项
 
 
 def _read_menu_name(hive: str, key_path: str, verb_key: str, reg=registry) -> tuple[str, str]:
@@ -69,6 +69,7 @@ def _walk_verb(
     depth: int,
     out: list[ClassicVerbEntry],
     reg=registry,
+    parent_key_path: str = "",
 ) -> None:
     name, raw = _read_menu_name(hive, key_path, verb_key, reg)
     display = f"{prefix} › {name}" if prefix else name
@@ -94,6 +95,7 @@ def _walk_verb(
             has_subverbs=bool(children),
             depth=depth,
             icon=_read_icon(hive, key_path, reg),
+            parent_key_path=parent_key_path,
         )
     )
 
@@ -107,6 +109,7 @@ def _walk_verb(
             depth + 1,
             out,
             reg,
+            parent_key_path=key_path,
         )
 
 

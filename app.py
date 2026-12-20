@@ -20,7 +20,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-PAGE_CHOICES = ["overview", "search", "modern", "classic", "handlers", "backup", "profiles", "settings"]
+PAGE_CHOICES = ["overview", "search", "modern", "classic", "handlers", "backup", "profiles", "sendto", "shellnew", "settings"]
 
 
 def _fatal_dialog(exc: BaseException) -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -75,6 +76,28 @@ class KeyChange:
 
 
 @dataclass
+class FileChange:
+    """文件操作记录（用于发送到等文件级管理）。
+
+    action:
+      "moved"   → 原文件移动到 backup_path（撤销=移回）
+      "deleted" → 原文件移到 backup_path（撤销=恢复）
+      "created" → 新建了 path（撤销=删除）
+    """
+
+    path: str
+    action: str
+    backup_path: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"path": self.path, "action": self.action, "backup_path": self.backup_path}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "FileChange":
+        return cls(path=d["path"], action=d["action"], backup_path=d.get("backup_path", ""))
+
+
+@dataclass
 class Operation:
     id: str
     time: str
@@ -82,6 +105,7 @@ class Operation:
     detail: str
     changes: list[ValueChange] = field(default_factory=list)
     key_changes: list[KeyChange] = field(default_factory=list)
+    file_changes: list[FileChange] = field(default_factory=list)
     undone: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -92,6 +116,7 @@ class Operation:
             "detail": self.detail,
             "changes": [c.to_dict() for c in self.changes],
             "key_changes": [k.to_dict() for k in self.key_changes],
+            "file_changes": [f.to_dict() for f in self.file_changes],
             "undone": self.undone,
         }
 
@@ -104,6 +129,7 @@ class Operation:
             detail=d.get("detail", ""),
             changes=[ValueChange.from_dict(c) for c in d.get("changes", [])],
             key_changes=[KeyChange.from_dict(k) for k in d.get("key_changes", [])],
+            file_changes=[FileChange.from_dict(f) for f in d.get("file_changes", [])],
             undone=bool(d.get("undone", False)),
         )
 
@@ -274,6 +300,37 @@ class Journal:
         self.save()
         return op
 
+    def apply_file_op(self, title: str, detail: str, file_changes: list[FileChange]) -> Operation | None:
+        """执行文件级操作（移动/删除/新建），写入撤销日志。"""
+        if not file_changes:
+            return None
+        applied: list[FileChange] = []
+        try:
+            for fc in file_changes:
+                if fc.action in ("moved", "deleted") and fc.backup_path:
+                    shutil.move(fc.path, fc.backup_path)
+                elif fc.action == "created":
+                    pass  # 文件由调用方创建，此处仅记录
+                applied.append(fc)
+        except Exception:
+            for fc in reversed(applied):
+                try:
+                    if fc.action in ("moved", "deleted") and fc.backup_path:
+                        shutil.move(fc.backup_path, fc.path)
+                    elif fc.action == "created" and os.path.isfile(fc.path):
+                        os.remove(fc.path)
+                except Exception:
+                    pass
+            raise
+        op = Operation(
+            id=uuid.uuid4().hex[:12],
+            time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            title=title, detail=detail, file_changes=file_changes,
+        )
+        self.ops.append(op)
+        self.save()
+        return op
+
     @staticmethod
     def _is_noop(change: ValueChange) -> bool:
         for attr in ("exists", "data", "type"):
@@ -292,7 +349,14 @@ class Journal:
             return
         reverted: list[ValueChange] = []
         undone_keys: list[KeyChange] = []
+        undone_files: list[FileChange] = []
         try:
+            for fc in reversed(op.file_changes):
+                if fc.action in ("moved", "deleted") and fc.backup_path and os.path.isfile(fc.backup_path):
+                    shutil.move(fc.backup_path, fc.path)
+                elif fc.action == "created" and os.path.isfile(fc.path):
+                    os.remove(fc.path)
+                undone_files.append(fc)
             for change in reversed(op.changes):
                 self._apply_state(change, use_new=False)
                 reverted.append(change)
@@ -304,6 +368,14 @@ class Journal:
                 undone_keys.append(kc)
         except Exception:
             # 回滚本次撤销中已恢复的项，保持“要么全撤销，要么不变”
+            for fc in reversed(undone_files):
+                try:
+                    if fc.action in ("moved", "deleted") and os.path.isfile(fc.path):
+                        shutil.move(fc.path, fc.backup_path)
+                    elif fc.action == "created":
+                        pass  # 文件已删，无法恢复
+                except Exception:
+                    pass
             for kc in reversed(undone_keys):
                 try:
                     if kc.existed_before and not kc.existed_after:

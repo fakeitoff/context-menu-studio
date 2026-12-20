@@ -25,7 +25,9 @@ from ui.pages.modern import ModernPage
 from ui.pages.overview import OverviewPage
 from ui.pages.profiles import ProfilesPage
 from ui.pages.search import GlobalSearchPage
+from ui.pages.sendto import SendToPage
 from ui.pages.settings import SettingsPage
+from ui.pages.shellnew import ShellNewPage
 from ui.settings import AppSettings
 from ui.signals import AppSignals
 
@@ -71,6 +73,8 @@ class MainWindow(FluentWindow):
         self.handlers_page = HandlersPage(self.signals, self.settings, self)
         self.backup_page = BackupPage(self.signals, self.settings, self)
         self.profiles_page = ProfilesPage(self.signals, self.settings, self)
+        self.sendto_page = SendToPage(self.signals, self.settings, self)
+        self.shellnew_page = ShellNewPage(self.signals, self.settings, self)
         self.settings_page = SettingsPage(self.signals, self.settings, self)
 
         self.addSubInterface(self.overview_page, FIF.HOME, "总览")
@@ -80,6 +84,8 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.handlers_page, FIF.DEVELOPER_TOOLS, "Shell 扩展")
         self.addSubInterface(self.backup_page, FIF.HISTORY, "备份与恢复")
         self.addSubInterface(self.profiles_page, FIF.LIBRARY, "方案与诊断")
+        self.addSubInterface(self.sendto_page, FIF.SHARE, "发送到")
+        self.addSubInterface(self.shellnew_page, FIF.DOCUMENT, "新建菜单")
         self.addSubInterface(
             self.settings_page, FIF.SETTING, "设置", NavigationItemPosition.BOTTOM
         )
@@ -92,6 +98,8 @@ class MainWindow(FluentWindow):
             self.handlers_page,
             self.backup_page,
             self.profiles_page,
+            self.sendto_page,
+            self.shellnew_page,
             self.settings_page,
         ]
         self.signals.data_changed.connect(self._on_data_changed)

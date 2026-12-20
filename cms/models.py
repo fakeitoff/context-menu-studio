@@ -128,6 +128,7 @@ class ClassicVerbEntry:
     has_subverbs: bool
     depth: int = 0  # 0=一级菜单，>0=子菜单内部项
     icon: str = ""  # Icon 值（自定义菜单项编辑时使用）
+    parent_key_path: str = ""  # 父级注册表键路径（depth>0 时有值）
 
     @property
     def is_custom(self) -> bool:

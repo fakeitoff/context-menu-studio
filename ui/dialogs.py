@@ -64,6 +64,13 @@ class CustomItemDialog(MessageBoxBase):
         self.name_edit.setPlaceholderText("显示在右键菜单里的文字，例如：在此处打开终端")
         self.viewLayout.addWidget(self.name_edit)
 
+        # 子菜单路径（可选，多级）
+        self.viewLayout.addWidget(BodyLabel("子菜单路径（可选，多级目录，用 › 分隔）", self))
+        self.path_edit = LineEdit(self)
+        self.path_edit.setPlaceholderText("例如：我的工具 › 转换 › 转PDF（留空=一级菜单）")
+        self.path_edit.setEnabled(item is None)
+        self.viewLayout.addWidget(self.path_edit)
+
         # 作用范围
         self.viewLayout.addWidget(BodyLabel("作用范围（在哪些对象上右键时出现）", self))
         self.scope_combo = ComboBox(self)
@@ -229,6 +236,15 @@ class CustomItemDialog(MessageBoxBase):
                 _dialog_error(self, str(exc))
                 return False
         verb_key = self._old.verb_key if self._old else self._generated_key
+        path_text = self.path_edit.text().strip()
+        parent_keys, parent_names, parent_icons, parent_ext = [], [], [], []
+        if path_text:
+            for seg in [x.strip() for x in path_text.split("›") if x.strip()]:
+                pk = custom.generate_verb_key(base_rel + "".join(f"\\{k}\\shell" for k in parent_keys), self._reg)
+                parent_keys.append(pk)
+                parent_names.append(seg)
+                parent_icons.append("")
+                parent_ext.append(False)
         candidate = custom.CustomItem(
             verb_key=verb_key,
             base_rel=base_rel,
@@ -237,6 +253,10 @@ class CustomItemDialog(MessageBoxBase):
             icon=icon,
             extended=self.extended_check.isChecked(),
             shield=self.shield_check.isChecked(),
+            parent_keys=parent_keys,
+            parent_names=parent_names,
+            parent_icons=parent_icons,
+            parent_extended=parent_ext,
         )
         if self._reg.key_exists("user", candidate.key_path) and (
             self._old is None or candidate.key_path != self._old.key_path
@@ -389,4 +409,56 @@ class NameDialog(MessageBoxBase):
             _dialog_error(self, '方案名称不能包含 \\ / : * ? " < > | 等字符。')
             return False
         self.result_name = name
+        return True
+
+
+class EditClassicDialog(MessageBoxBase):
+    """编辑现有经典上下文菜单项（值级修改，全部走撤销日志）。"""
+
+    def __init__(self, parent, entry, reg=registry):
+        super().__init__(parent)
+        self._entry = entry
+        self._reg = reg
+        self.result: dict | None = None
+        self.widget.setMinimumWidth(FORM_WIDTH)
+        self.viewLayout.addWidget(SubtitleLabel(f"编辑经典菜单项：{entry.display_name}", self))
+
+        self.viewLayout.addWidget(BodyLabel("菜单名称", self))
+        self.name_edit = LineEdit(self)
+        self.name_edit.setText(entry.raw_name or entry.display_name)
+        self.viewLayout.addWidget(self.name_edit)
+
+        self.viewLayout.addWidget(BodyLabel("命令", self))
+        self.cmd_edit = LineEdit(self)
+        self.cmd_edit.setText(entry.command)
+        self.viewLayout.addWidget(self.cmd_edit)
+
+        self.viewLayout.addWidget(BodyLabel("图标（可选）", self))
+        self.icon_edit = LineEdit(self)
+        self.icon_edit.setText(entry.icon)
+        self.viewLayout.addWidget(self.icon_edit)
+
+        self.extended_check = CheckBox("仅按住 Shift 时显示（Extended）", self)
+        self.extended_check.setChecked(entry.extended)
+        self.viewLayout.addWidget(self.extended_check)
+
+        self.shield_check = CheckBox("显示管理员盾牌图标（HasLUAShield）", self)
+        self.shield_check.setChecked(entry.has_shield)
+        self.viewLayout.addWidget(self.shield_check)
+
+        self.yesButton.setText("保存")
+        self.cancelButton.setText("取消")
+
+    def validate(self) -> bool:  # noqa: N802
+        name = self.name_edit.text().strip()
+        cmd = self.cmd_edit.text().strip()
+        if not name or not cmd:
+            _dialog_error(self, "名称和命令不能为空。")
+            return False
+        self.result = {
+            "name": name, "command": cmd,
+            "icon": self.icon_edit.text().strip(),
+            "extended": self.extended_check.isChecked(),
+            "shield": self.shield_check.isChecked(),
+        }
         return True

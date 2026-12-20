@@ -120,10 +120,25 @@ class CustomItem:
     icon: str = ""
     extended: bool = False
     shield: bool = False
+    parent_keys: list = None
+    parent_names: list = None
+    parent_icons: list = None
+    parent_extended: list = None
+
+    def __post_init__(self):
+        if self.parent_keys is None:
+            object.__setattr__(self, "parent_keys", [])
+            object.__setattr__(self, "parent_names", [])
+            object.__setattr__(self, "parent_icons", [])
+            object.__setattr__(self, "parent_extended", [])
 
     @property
     def key_path(self) -> str:
-        return f"{CLASSES_ROOT}\\{self.base_rel}\\{self.verb_key}"
+        parts = [CLASSES_ROOT, self.base_rel]
+        for pk in self.parent_keys:
+            parts.extend([pk, "shell"])
+        parts.append(self.verb_key)
+        return "\\".join(parts)
 
     @property
     def scope_label(self) -> str:
@@ -203,6 +218,26 @@ def item_from_entry(entry: ClassicVerbEntry) -> CustomItem | None:
         return None
     base_rel = entry.key_path[len(prefix) : -len(suffix)]
     name = entry.raw_name if entry.raw_name and not entry.raw_name.startswith("@") else entry.display_name
+    parent_keys, parent_names, parent_icons, parent_extended = [], [], [], []
+    rest = base_rel
+    while True:
+        idx = rest.find("\\shell\\")
+        if idx < 0:
+            break
+        parent_part = rest[:idx]
+        rest = rest[idx + len("\\shell\\"):]
+        sep = parent_part.rfind("\\")
+        pk = parent_part[sep + 1:] if sep >= 0 else parent_part
+        if not CUSTOM_VERB_RE.match(pk):
+            break
+        parent_keys.append(pk)
+        pk_full = f"{CLASSES_ROOT}\\{parent_part}"
+        pn = reg_get(pk_full, "MUIVault") or reg_get(pk_full, "")
+        parent_names.append(pn[0] if pn and isinstance(pn[0], str) else pk)
+        pi = reg_get(pk_full, "Icon")
+        parent_icons.append(pi[0].strip() if pi and isinstance(pi[0], str) else "")
+        parent_extended.append(reg_get(pk_full, "Extended") is not None)
+        base_rel = parent_part
     return CustomItem(
         verb_key=entry.verb_key,
         base_rel=base_rel,
@@ -211,7 +246,18 @@ def item_from_entry(entry: ClassicVerbEntry) -> CustomItem | None:
         icon=entry.icon,
         extended=entry.extended,
         shield=entry.has_shield,
+        parent_keys=parent_keys,
+        parent_names=parent_names,
+        parent_icons=parent_icons,
+        parent_extended=parent_extended,
     )
+
+def reg_get(path, name):
+    try:
+        v = registry.get_value("user", path, name)
+        return v
+    except Exception:
+        return None
 
 
 def _desired_values(item: CustomItem) -> dict[str, str | None]:
@@ -266,6 +312,55 @@ def _new_key_changes(item: CustomItem, key_path: str, reg) -> list[journal.Value
         )
     )
     return changes
+
+
+def create_tree(item: CustomItem, jrn: journal.Journal, reg=registry) -> journal.Operation:
+    """创建完整的多级自定义菜单（含父级子菜单和叶子），一个操作、整体可撤销。"""
+    errors = validate_item(item.base_rel, item.name, item.command, item.icon)
+    if errors:
+        raise ValueError("；".join(errors))
+
+    key_changes = []
+    changes = []
+    created_keys = []
+
+    for i, pk in enumerate(item.parent_keys):
+        pk_path = f"{CLASSES_ROOT}\\{item.base_rel}"
+        for j in range(i):
+            pk_path += f"\\{item.parent_keys[j]}\\shell"
+        pk_path += f"\\{pk}"
+
+        if reg.key_exists("user", pk_path):
+            continue
+
+        created_keys.append(pk_path)
+        key_changes.append(journal.KeyChange("user", pk_path, False, True))
+        changes.append(journal.make_change("user", pk_path, "", True, item.parent_names[i], winreg.REG_SZ, reg=reg))
+        changes.append(journal.make_change("user", pk_path, "MUIVerb", True, item.parent_names[i], winreg.REG_SZ, reg=reg))
+        if i < len(item.parent_icons) and item.parent_icons[i]:
+            changes.append(journal.make_change("user", pk_path, "Icon", True, item.parent_icons[i], winreg.REG_SZ, reg=reg))
+        if i < len(item.parent_extended) and item.parent_extended[i]:
+            changes.append(journal.make_change("user", pk_path, "Extended", True, "", winreg.REG_SZ, reg=reg))
+
+    key_path = item.key_path
+    if reg.key_exists("user", key_path):
+        raise ValueError(f"注册表项已存在：HKCU\\{key_path}")
+    key_changes.append(journal.KeyChange("user", key_path, False, True))
+    created_keys.append(key_path)
+    for vn, desired in _desired_values(item).items():
+        if desired is not None:
+            changes.append(journal.make_change("user", key_path, vn, True, desired, winreg.REG_SZ, reg=reg))
+    changes.append(journal.make_change("user", key_path + "\\command", "", True, item.command, winreg.REG_SZ, reg=reg))
+
+    title = f"新增自定义菜单项：{item.name}"
+    detail = (
+        f"作用范围：{item.scope_label} · 注册表：HKCU\\{key_path} · 命令：{item.command}"
+        + (" · 仅 Shift 显示" if item.extended else "")
+        + (" · 盾牌图标" if item.shield else "")
+    )
+    op = jrn.apply(title, detail, changes, key_changes)
+    assert op is not None
+    return op
 
 
 def create_item(item: CustomItem, jrn: journal.Journal, reg=registry) -> journal.Operation:
@@ -328,6 +423,18 @@ def delete_item(item: CustomItem, jrn: journal.Journal, reg=registry) -> journal
     if not reg.key_exists("user", key_path):
         raise ValueError(f"自定义项已不存在：HKCU\\{key_path}")
     key_changes = [journal.KeyChange("user", key_path, True, False)]
+    # 清理变空的父级链（从最深层往上检查）
+    for i in range(len(item.parent_keys) - 1, -1, -1):
+        pk_path = f"{CLASSES_ROOT}\\{item.base_rel}"
+        for j in range(i):
+            pk_path += f"\\{item.parent_keys[j]}\\shell"
+        pk_path += f"\\{item.parent_keys[i]}"
+        if not reg.key_exists("user", pk_path):
+            continue
+        shell_children = reg.enum_subkeys("user", pk_path + "\\shell") if reg.key_exists("user", pk_path + "\\shell") else []
+        real_children = [c for c in reg.enum_subkeys("user", pk_path) if c.lower() != "shell"]
+        if not real_children and not shell_children:
+            key_changes.insert(0, journal.KeyChange("user", pk_path, True, False))
     title = f"删除自定义菜单项：{item.name}"
     detail = (
         f"作用范围：{item.scope_label} · 注册表：HKCU\\{key_path}（完整键树已写入撤销快照，可随时还原）"

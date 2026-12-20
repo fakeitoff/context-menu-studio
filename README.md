@@ -2,7 +2,7 @@
 
 Windows 11 可视化上下文菜单管理工具（Python + PySide6 + QFluentWidgets，Fluent 风格）。同时管理 **Win11 新式上下文菜单**（MSIX 应用清单声明，如 ChatGPT 的「Open project in ChatGPT」）、**经典 `shell\verb` 上下文菜单项** 与 **Shell 扩展处理器（shellex）**。
 
-**当前版本：v1.0.0**（版本号定义在 `cms/__init__.py`，标题栏与设置页“关于”同步显示）。
+**当前版本：v1.1.0**（版本号定义在 `cms/__init__.py`，标题栏与设置页“关于”同步显示）。
 
 所有修改只使用系统官方可逆机制（Blocked 列表、LegacyDisable / ProgrammaticAccessOnly，以及自定义项的独立键树快照），写入前自动记录原值，支持逐条撤销、一键还原；不删除任何系统原有的注册表键或文件（自定义项删除前保存完整键树快照，可撤销恢复）；不装服务、不联网。
 

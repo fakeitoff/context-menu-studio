@@ -271,6 +271,13 @@ def setup_table(
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+    table.setAlternatingRowColors(True)
+    try:
+        from qfluentwidgets import isDarkTheme
+        alt = "#2b2b2b" if isDarkTheme() else "#f5f5f5"
+        table.setStyleSheet(f"QTableWidget {{ alternate-background-color: {alt}; }}")
+    except Exception:
+        pass
     table.setWordWrap(False)
     table.setTextElideMode(Qt.ElideRight)
     table.setShowGrid(False)

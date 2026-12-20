@@ -290,6 +290,52 @@ def _sync_blocked_scope(
         )
 
 
+def plan_profile(profile: dict[str, Any], settings, reg=registry) -> dict[str, Any]:
+    """计算方案与当前状态的差异（不执行），返回变更清单供 UI 预览。"""
+    errors = validate_profile(profile)
+    if errors:
+        raise ValueError("方案文件无效：" + "；".join(errors))
+    plan = {
+        "blocked_add": [], "blocked_remove": [],
+        "verbs_enable": [], "verbs_disable": [],
+        "custom_create": [], "custom_update": [], "custom_delete": [],
+        "prefs": {}, "skipped": 0,
+    }
+    for scope, key in (("user", "blocked_user"), ("machine", "blocked_machine")):
+        desired = {_canon_clsid(n) for n in profile.get(key, []) if str(n).strip()}
+        current = {_canon_clsid(n) for n, _, _ in reg.enum_values(scope, registry.BLOCKED_KEY) if n}
+        plan["blocked_add"] = sorted(desired - current)
+        plan["blocked_remove"] = sorted(current - desired)
+    verbs = classic.scan_verbs(reg)
+    vmap = {(e.hive, e.key_path): e for e in verbs}
+    desired_disabled = {
+        (str(it.get("hive")), str(it.get("key")))
+        for it in profile.get("disabled_verbs", []) if isinstance(it, dict)
+    }
+    plan["skipped"] = len(desired_disabled - set(vmap.keys()))
+    for k, e in vmap.items():
+        want_enabled = k not in desired_disabled
+        if e.enabled != want_enabled:
+            (plan["verbs_disable"] if not want_enabled else plan["verbs_enable"]).append(e.display_name)
+    current_custom = {it.verb_key: it for it in custom.list_custom_items(verbs)}
+    desired_keys = set()
+    for it in profile.get("custom_items", []):
+        vk = str(it.get("verb_key", ""))
+        desired_keys.add(vk)
+        old = current_custom.get(vk)
+        if old is None:
+            plan["custom_create"].append(str(it.get("name", vk)))
+        elif (old.name != it.get("name") or old.command != it.get("command")):
+            plan["custom_update"].append(str(it.get("name", vk)))
+    plan["custom_delete"] = [old.name for vk, old in current_custom.items() if vk not in desired_keys]
+    prefs = profile.get("preferences", {}) or {}
+    if prefs.get("theme") in ("light", "dark") and prefs["theme"] != settings.get("theme", "light"):
+        plan["prefs"]["theme"] = prefs["theme"]
+    if prefs.get("scope") in ("user", "machine") and prefs["scope"] != settings.get("scope", "user"):
+        plan["prefs"]["scope"] = prefs["scope"]
+    return plan
+
+
 def apply_profile(
     profile: dict[str, Any],
     settings,

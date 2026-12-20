@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QTreeWidget, QTreeWidgetItem,
     QApplication,
     QHBoxLayout,
     QSizePolicy,
@@ -23,7 +24,7 @@ from qfluentwidgets import (
 from cms import classic, custom, journal, scope
 from cms.models import ClassicVerbEntry
 from ui import actions
-from ui.dialogs import CustomItemDialog, ScopeDialog
+from ui.dialogs import CustomItemDialog, EditClassicDialog, ScopeDialog
 from ui.pages.base import BasePage
 from ui.widgets import (
     EmptyState,
@@ -82,6 +83,10 @@ class ClassicPage(BasePage):
         self.add_btn.setFixedWidth(82)
         toolbar.addWidget(self.add_btn)
 
+        self.view_btn = TransparentToolButton(FIF.TILES, self)
+        self.view_btn.setToolTip("切换 列表 / 树状 视图")
+        toolbar.addWidget(self.view_btn)
+
         self.refresh_btn = TransparentToolButton(FIF.SYNC, self)
         self.refresh_btn.setToolTip("重新扫描经典上下文菜单项")
         toolbar.addWidget(self.refresh_btn)
@@ -111,9 +116,38 @@ class ClassicPage(BasePage):
             [58, 112, 86, 92, 98, 112, 46],
         )
         self.empty = EmptyState("没有匹配的经典上下文菜单项", self.stack)
+        from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+        from qfluentwidgets import TreeWidget, isDarkTheme
+        self.tree = TreeWidget(self.stack)
+        self.tree.setHeaderLabels(["菜单项", "状态"])
+        self.tree.setColumnWidth(0, 500)
+        self.tree.setColumnWidth(1, 80)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.itemDoubleClicked.connect(self._on_tree_double_click)
+        # 交替行颜色 + 层级底色（区分 L0/L1/L2）
+        if isDarkTheme():
+            alt_bg = "#2b2b2b"
+            lvl_colors = {0: "#333333", 1: "#2e2e2e", 2: "#282828"}
+            group_bg = "#3a3a3a"
+        else:
+            alt_bg = "#f5f5f5"
+            lvl_colors = {0: "#ffffff", 1: "#f0f4f8", 2: "#e8eef4"}
+            group_bg = "#dde4ec"
+        self.tree.setStyleSheet(
+            f"QTreeWidget {{ alternate-background-color: {alt_bg}; }}"
+            "QTreeWidget::item { padding: 3px 4px; }"
+        )
+        self._tree_bg_colors = lvl_colors
+        self._tree_group_bg = group_bg
+        self.stack.addWidget(self.tree)
         self.stack.addWidget(self.table)
         self.stack.addWidget(self.empty)
         self.root_layout.addWidget(self.stack, 1)
+        self._tree_mode = False
+        self.view_btn.clicked.connect(self._toggle_view)
+
+        # 表格交替行颜色
+        self.table.setAlternatingRowColors(True)
 
         self.detail_label = CaptionLabel("选择一行查看完整注册表路径、原始名称与执行命令。", self)
         self.detail_label.setWordWrap(True)
@@ -223,7 +257,11 @@ class ClassicPage(BasePage):
 
             # 新建单元格控件后重排（立即 + 下一事件循环各一次）
             self.schedule_table_relayout()
-            self.stack.setCurrentWidget(self.table if self.filtered else self.empty)
+            if self._tree_mode:
+                self._build_tree()
+                self.stack.setCurrentWidget(self.tree)
+            else:
+                self.stack.setCurrentWidget(self.table if self.filtered else self.empty)
             if not self.filtered:
                 self.empty.set_text(
                     "没有匹配当前筛选条件的经典上下文菜单项"
@@ -299,6 +337,10 @@ class ClassicPage(BasePage):
             menu.addAction(act)
             menu.addSeparator()
         elif entry.depth == 0:
+            if entry.hive == "user":
+                act = Action(FIF.EDIT, "编辑经典菜单项…", menu)
+                act.triggered.connect(lambda: self._edit_existing(entry))
+                menu.addAction(act)
             act = Action(FIF.SHARE, "调整作用范围…", menu)
             act.triggered.connect(lambda: self._adjust_scope(entry))
             menu.addAction(act)
@@ -330,6 +372,103 @@ class ClassicPage(BasePage):
         menu.addAction(act)
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
 
+    # ---------- 视图切换 ----------
+    def _toggle_view(self) -> None:
+        self._tree_mode = not self._tree_mode
+        if self._tree_mode:
+            self.stack.setCurrentWidget(self.tree)
+            self.view_btn.setToolTip("切换到列表视图")
+            self._build_tree()
+        else:
+            self.stack.setCurrentWidget(self.table)
+            self.view_btn.setToolTip("切换到树状视图")
+            self._populate()
+
+    def _build_tree(self) -> None:
+        self.tree.clear()
+        from PySide6.QtGui import QColor
+        from cms.models import ClassicVerbEntry
+        # 按 location 分组
+        locations = {}
+        for e in self.filtered:
+            locations.setdefault(e.location_label, []).append(e)
+        for loc_label, entries in sorted(locations.items()):
+            loc_item = QTreeWidgetItem([loc_label, f"{len(entries)} 项"])
+            loc_item.setFlags(loc_item.flags() | Qt.ItemIsAutoTristate)
+            loc_item.setBackground(0, QColor(self._tree_group_bg))
+            loc_item.setBackground(1, QColor(self._tree_group_bg))
+            added = {}
+            for e in entries:
+                depth = e.depth
+                lvl_bg = QColor(self._tree_bg_colors.get(depth, "#ffffff"))
+                if e.depth == 0:
+                    it = QTreeWidgetItem([e.display_name, "启用" if e.enabled else "禁用"])
+                    it.setData(0, Qt.UserRole, e)
+                    it.setBackground(0, lvl_bg)
+                    it.setBackground(1, lvl_bg)
+                    loc_item.addChild(it)
+                    added[e.key_path] = it
+                else:
+                    parent = added.get(e.parent_key_path)
+                    if parent:
+                        it = QTreeWidgetItem([("　└ " if e.depth > 0 else "") + e.display_name.split("› ")[-1] if "›" in e.display_name else e.display_name, "启用" if e.enabled else "禁用"])
+                        it.setData(0, Qt.UserRole, e)
+                        it.setBackground(0, lvl_bg)
+                        it.setBackground(1, lvl_bg)
+                        parent.addChild(it)
+                        added[e.key_path] = it
+            self.tree.addTopLevelItem(loc_item)
+            loc_item.setExpanded(True)
+
+    def _on_tree_double_click(self, item: QTreeWidgetItem, col: int) -> None:
+        entry = item.data(0, Qt.UserRole)
+        if entry and entry.is_custom:
+            self._edit_custom(entry)
+        elif entry and not entry.is_custom and entry.depth == 0:
+            self._adjust_scope(entry)
+
+    # ---------- 编辑现有经典菜单项 ----------
+    def _edit_existing(self, entry) -> None:
+        if entry.hive == "machine":
+            self.notify_info("系统级项目", "系统级（HKLM）经典项需要管理员权限才能编辑。请以管理员身份重启后再试。")
+            return
+        dlg = EditClassicDialog(self.window(), entry)
+        if not dlg.exec() or not dlg.result:
+            return
+        jrn = journal.Journal()
+        res = dlg.result
+        from cms import registry as reg_mod
+        import winreg
+        changes = []
+        for value_name, old_val, new_val in [
+            ("", entry.raw_name or entry.display_name, res["name"]),
+            ("Icon", entry.icon, res["icon"]),
+            ("command", entry.command, res["command"]),
+        ]:
+            if old_val != new_val:
+                cur = reg_mod.get_value(entry.hive, entry.key_path, value_name)
+                changes.append(journal.make_change(entry.hive, entry.key_path, value_name, True, new_val, winreg.REG_SZ, reg=reg_mod))
+        # Extended / HasLUAShield / 删除旧 Icon
+        for vn, had in (("Extended", entry.extended), ("HasLUAShield", entry.has_shield)):
+            want = res.get(vn.lower().replace("hasluashield", "shield"), None)
+            if vn == "HasLUAShield":
+                want = res["shield"]
+            else:
+                want = res["extended"]
+            cur_exists = reg_mod.get_value(entry.hive, entry.key_path, vn) is not None
+            if had != want:
+                changes.append(journal.make_change(entry.hive, entry.key_path, vn, want, "", winreg.REG_SZ, reg=reg_mod))
+        if not changes:
+            self.notify_info("未做修改", "内容与原值相同。")
+            return
+        try:
+            jrn.apply(f"编辑经典菜单项：{res['name']}", f"HKCU\\{entry.key_path}", changes)
+        except Exception as exc:
+            self.notify_error("保存失败", str(exc))
+            return
+        self.notify_success("已保存", f"「{res['name']}」已更新，可在备份与恢复中撤销。")
+        self._emit_changed()
+
     # ---------- 自定义菜单项 ----------
     def _add_custom(self) -> None:
         dlg = CustomItemDialog(self.window(), item=None)
@@ -337,7 +476,7 @@ class ClassicPage(BasePage):
             return
         jrn = journal.Journal()
         try:
-            custom.create_item(dlg.result_item, jrn)
+            custom.create_tree(dlg.result_item, jrn)
         except Exception as exc:  # noqa: BLE001
             self.notify_error("新增失败", str(exc))
             return

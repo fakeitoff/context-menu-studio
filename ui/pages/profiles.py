@@ -332,13 +332,39 @@ class ProfilesPage(BasePage):
 
     def _apply_profile(self, data: dict) -> None:
         name = str(data.get("name", "未命名方案"))
+        from cms.profile import plan_profile
+        try:
+            plan = plan_profile(data, self.settings)
+        except Exception:
+            plan = None
+        diff_text = ""
+        if plan:
+            parts = []
+            if plan["blocked_add"]:
+                parts.append(f"新增屏蔽 {len(plan['blocked_add'])} 项")
+            if plan["blocked_remove"]:
+                parts.append(f"移除屏蔽 {len(plan['blocked_remove'])} 项")
+            if plan["verbs_disable"]:
+                parts.append(f"禁用经典 {len(plan['verbs_disable'])} 项")
+            if plan["verbs_enable"]:
+                parts.append(f"启用经典 {len(plan['verbs_enable'])} 项")
+            if plan["custom_create"]:
+                parts.append(f"新增自定义 {len(plan['custom_create'])} 个")
+            if plan["custom_update"]:
+                parts.append(f"更新自定义 {len(plan['custom_update'])} 个")
+            if plan["custom_delete"]:
+                parts.append(f"删除自定义 {len(plan['custom_delete'])} 个")
+            if plan["prefs"]:
+                parts.append("偏好：" + "、".join(f"{k}={v}" for k, v in plan["prefs"].items()))
+            if plan["skipped"]:
+                parts.append(f"跳过不存在项 {plan['skipped']} 个")
+            diff_text = "\n· ".join(parts) if parts else "无差异（当前状态已与方案一致）"
+        else:
+            diff_text = "差异预览不可用"
         if not self.confirm(
             f"应用配置方案：{name}",
-            "将把当前状态同步为方案描述：\n"
-            f"· 屏蔽列表：当前用户 {len(data.get('blocked_user', []))} 项 / 所有用户 {len(data.get('blocked_machine', []))} 项\n"
-            f"· 经典菜单禁用 {len(data.get('disabled_verbs', []))} 项；自定义项 {len(data.get('custom_items', []))} 个（方案中不存在的自定义项会被移除）\n"
-            "· 主题与默认作用域偏好\n\n"
-            "只对差异项写入；所有更改都会进入撤销日志，可在「备份与恢复」中逐条撤销或全部还原。是否继续？",
+            f"将要执行的变更：\n· {diff_text}\n\n"
+            "所有更改都会进入撤销日志，可在「备份与恢复」中逐条撤销或全部还原。是否继续？",
             "应用方案",
         ):
             return
