@@ -1,0 +1,124 @@
+# ContextMenu Studio · 上下文菜单工作台
+
+Windows 11 可视化上下文菜单管理工具（Python + PySide6 + QFluentWidgets，Fluent 风格）。同时管理 **Win11 新式上下文菜单**（MSIX 应用清单声明，如 ChatGPT 的「Open project in ChatGPT」）、**经典 `shell\verb` 上下文菜单项** 与 **Shell 扩展处理器（shellex）**。
+
+所有修改只使用系统官方可逆机制（Blocked 列表、LegacyDisable / ProgrammaticAccessOnly），写入前自动记录原值，支持逐条撤销、一键还原；不删除注册表键或文件、不装服务、不联网。
+
+## 界面
+
+![总览](docs/shots/overview.png)
+
+![深色主题](docs/shots/backup_dark.png)
+
+## 功能
+
+- **三个管理页**：Win11 新式上下文菜单、经典上下文菜单、Shell 扩展处理器；均支持搜索、筛选、开关启用/屏蔽，以及「用户 / 所有用户」作用域切换。
+- **全局搜索（Ctrl+F）**：不用先分辨菜单项属于哪一层；输入鼠标右键后看到的文字、应用名、命令、DLL 或 CLSID，一次检索 Win11 新式 / 经典菜单 / Shell 扩展三层（标注来源层级与出现位置）并可直接开关。新式菜单的显示文字由应用运行时生成，可改用应用名或功能词搜索（如 ChatGPT、打开项目、7-Zip）。
+- **备份与恢复**：自动记录每一步注册表值的原值与新值，可逐条撤销、全部还原、导出 JSON 记录，也可删除单条记录或清空全部记录（删除/清空仅移除日志、不还原注册表，界面会明确确认提示）。
+- **主题**：只保留浅色（白色）与深色（黑色）两种，首次运行按系统当前明暗初始化，之后记住选择。
+- **弹性布局与窗口记忆**：窗口可自由拉伸（最小 960×600），表格多列自适应；关闭或调整后记住位置、尺寸和最大化状态，下次恢复；若记忆位置已跑到屏幕外会自动重置到主屏居中。
+- **缩放适配**：Qt6 高 DPI + PassThrough 取整策略，适配 125%、150% 等系统缩放。
+- **刷新与提权**：一键重启资源管理器；修改「所有用户」作用域或系统级（HKLM）项目时，可点击「以管理员身份重启」弹出 UAC 提权，成功后回到当前页面（也可以在 `启动.bat` 上选择「以管理员身份运行」）。
+
+## 环境要求与安装
+
+### 需要安装的环境
+
+| 项目 | 要求 | 本机已验证版本 |
+| --- | --- | --- |
+| 操作系统 | Windows 10 / 11 x64（Win11 效果最佳，需 Windows 注册表 / 资源管理器 / UAC） | Windows 11 |
+| Python | 3.11 x64（建议 3.11 或更新；需同时带 `python`、`pythonw` 和 `pip`） | 3.11.9 |
+| PySide6 | Qt6 界面运行时（`requirements.txt` 已列出） | 6.11.1 |
+| PySide6-Fluent-Widgets | Win11/Fluent 风格组件库（`requirements.txt` 已列出） | 1.11.2 |
+| Pillow | 仅 `tools/make_icon.py` 生成图标时需要，运行主程序不依赖 | 11.1.0 |
+
+> 未安装 Python 时：到 python.org 下载 Python 3.11 x64 安装包，安装界面勾选 **Add python.exe to PATH**；或执行 `winget install Python.Python.3.11`。
+
+### 安装依赖的命令
+
+在项目目录下打开命令提示符 / PowerShell 执行：
+
+```bat
+:: 1. 确认 Python 与 pip 可用
+python --version
+python -m pip --version
+
+:: 2. 安装 requirements.txt 中的全部依赖
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+
+:: 3. 检查依赖是否就绪（打印 deps OK 即可；qfluentwidgets 若打印一行推广提示属正常）
+python -c "import PySide6, qfluentwidgets; print('deps OK')"
+
+:: 4. 启动（也可直接双击 启动.bat）
+python app.py
+```
+
+### 配置 pip 镜像源（可选）
+
+如果国内网络下载 PyPI 较慢，可以配置镜像源。**本机当前实际配置的是阿里云镜像**（`https://mirrors.aliyun.com/pypi/simple/`，`trusted-host = mirrors.aliyun.com`，写在 `C:\Users\<用户名>\AppData\Roaming\pip\pip.ini`）。常用镜像地址如下，任选其一：
+
+| 镜像 | index-url | trusted-host |
+| --- | --- | --- |
+| 阿里云（本机当前使用） | `https://mirrors.aliyun.com/pypi/simple/` | `mirrors.aliyun.com` |
+| 清华大学 | `https://pypi.tuna.tsinghua.edu.cn/simple` | `pypi.tuna.tsinghua.edu.cn` |
+| 中国科学技术大学 | `https://pypi.mirrors.ustc.edu.cn/simple/` | `pypi.mirrors.ustc.edu.cn` |
+| 腾讯云 | `https://mirrors.cloud.tencent.com/pypi/simple` | `mirrors.cloud.tencent.com` |
+| 华为云 | `https://repo.huaweicloud.com/repository/pypi/simple/` | `repo.huaweicloud.com` |
+
+**方式一：仅本次安装临时使用**（把地址换成上表任一镜像即可）：
+
+```bat
+python -m pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com
+```
+
+**方式二：永久写入用户配置**（写入 `%APPDATA%\pip\pip.ini`，之后所有 `pip install` 自动走该镜像；本机即使用这种方式）：
+
+```bat
+python -m pip config set global.index-url https://mirrors.aliyun.com/pypi/simple/
+python -m pip config set global.trusted-host mirrors.aliyun.com
+
+:: 查看当前生效的镜像与配置文件位置
+python -m pip config list -v
+
+:: 如要恢复官方源（可选）
+python -m pip config unset global.index-url
+python -m pip config unset global.trusted-host
+```
+
+也可以直接编辑 `%APPDATA%\pip\pip.ini`（没有就新建）：
+
+```ini
+[global]
+index-url = https://mirrors.aliyun.com/pypi/simple/
+trusted-host = mirrors.aliyun.com
+```
+
+离线机器：先在有网环境执行 `python -m pip download -r requirements.txt -d wheels`，把 `wheels` 文件夹拷过去后执行 `python -m pip install --no-index --find-links wheels -r requirements.txt`。
+
+### 日常运行
+
+双击 `启动.bat`（纯 ASCII 批处理，通过 `pythonw` 启动、无控制台窗口），或命令行执行 `python app.py`。
+
+## 数据保存位置
+
+全部保存在**程序所在目录下的 `data\` 文件夹**，不写入 `C:\Users\...` 系统用户目录：
+
+- `data\settings.json`：主题、默认作用域、窗口位置与尺寸
+- `data\history.json`：修改记录（可撤销日志）
+- `data\backups\`：手动导出的备份文件
+
+`data\` 会在首次运行或保存时自动创建。
+
+## 安全说明
+
+- 默认只写入当前用户（HKCU），免管理员；「所有用户」作用域或系统级经典项需要管理员权限（UAC）。
+- 屏蔽以 CLSID 为单位，会同时影响同一提供程序 / 扩展的全部注册位置，界面与详情栏均有提示，随时可恢复。
+- 写入前记录原值，中途失败自动回滚；不删除任何注册表键或文件。
+
+## 验证与说明
+
+- 本机实测扫描到：18 个 Win11 新式上下文菜单项（含 ChatGPT `OpenProjectInCodex`）、44 个经典上下文菜单项、103 个 Shell 扩展处理器。
+- 22 项核心逻辑单测通过（扫描解析、开关回滚、撤销/删除/清空、全局搜索、提权参数等）：`python -m unittest discover -s tests`（使用假注册表，不触碰真实系统）。
+- 参考并致谢两个 MIT 开源项目：[BluePointLilac/ContextMenuManager](https://github.com/BluePointLilac/ContextMenuManager)、[branhill/windows-11-context-menu-manager](https://github.com/branhill/windows-11-context-menu-manager)。
+- 已知范围：经典上下文菜单覆盖七类主要位置，不含按文件类型（ProgID / 扩展名）的专属动词、「发送到」与「新建」菜单；当前以源码方式运行，不打包 exe。
