@@ -46,6 +46,9 @@ class MainWindow(FluentWindow):
         super().__init__()
         self.setObjectName("mainWindow")
         self.setWindowTitle(f"{APP_NAME} v{__version__} · {APP_NAME_CN}")
+
+        # 关闭页面切换动画（大表格切换时抖动/弹跳效果不舒适）
+        self.stackedWidget.setAnimationEnabled(False)
         self.signals = AppSignals(self)
         self.settings = settings
 
