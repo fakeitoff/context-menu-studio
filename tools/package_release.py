@@ -56,6 +56,46 @@ def should_skip(path: Path) -> bool:
     return False
 
 
+def _collect_licenses(out_path: Path) -> None:
+    """扫描 runtime/python 中的许可证文件并汇总到一个 txt。"""
+    import os
+    runtime_py = ROOT / "runtime" / "python"
+    sections = []
+    # Python 本体许可证
+    py_license = runtime_py / "LICENSE.txt"
+    if py_license.exists():
+        sections.append(("=" * 60, "Python (PSF License)", "=" * 60, py_license.read_text(encoding="utf-8", errors="replace")[:3000]))
+    # PySide6 / Qt 许可证
+    pyside = runtime_py / "Lib" / "site-packages" / "PySide6"
+    if pyside.exists():
+        qt_license = pyside / "LICENSE.txt"
+        if not qt_license.exists():
+            qt_license = pyside.parent / "PySide6" / "Qt" / "LICENSE.txt"
+        if qt_license.exists():
+            sections.append(("=" * 60, "Qt / PySide6 (LGPL v3)", "=" * 60, qt_license.read_text(encoding="utf-8", errors="replace")[:3000]))
+    # 通用：搜索 LICENSE*/COPYING* 文件
+    for dp, dn, fn in os.walk(runtime_py):
+        rel = os.path.relpath(dp, runtime_py)
+        depth = len(Path(rel).parts)
+        if depth > 3:
+            continue
+        for f in fn:
+            if f.upper().startswith(("LICENSE", "COPYING", "NOTICE")) and f.upper().endswith((".TXT", ".MD", "")):
+                fp = os.path.join(dp, f)
+                if fp == str(py_license) or fp == str(qt_license):
+                    continue
+                try:
+                    content = Path(fp).read_text(encoding="utf-8", errors="replace")[:2000]
+                    pkg = os.path.basename(dp)
+                    sections.append(("-" * 60, f"{pkg} / {f}", "-" * 60, content))
+                except Exception:
+                    pass
+    lines = []
+    for sep, title, sep2, content in sections:
+        lines.extend([sep, title, sep2, "", content, "", ""])
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="打包发布 zip（含内置运行时，不含 data/ 等运行数据）")
     parser.add_argument("--version", default=version(), help=f"发布版本号（默认 v{version()}）")
@@ -68,6 +108,12 @@ def main() -> int:
     if not (ROOT / "runtime" / "python" / "pythonw.exe").exists():
         print("[WARN] 未检测到 runtime\\python\\pythonw.exe：将打包“纯源码包”，用户需要自装 Python。")
         print("       如需内置运行时，请先执行：python tools\\build_runtime.py")
+
+    # 生成 LICENSES.txt（收集内置运行时中的许可证文件）
+    licenses_path = ROOT / "runtime" / "LICENSES.txt"
+    if licenses_path.parent.exists():
+        _collect_licenses(licenses_path)
+        print("已生成 runtime/LICENSES.txt")
 
     files = [p for p in sorted(ROOT.rglob("*")) if p.is_file() and not should_skip(p)]
 

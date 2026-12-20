@@ -117,6 +117,9 @@ class ProfilesPage(BasePage):
         )
         summary_label = CaptionLabel(summary, self.container)
         diag_head.addWidget(summary_label, 1)
+        export_btn = PushButton(FIF.SAVE, "导出报告", self.container)
+        export_btn.clicked.connect(self._export_diag_report)
+        diag_head.addWidget(export_btn)
         rediag_btn = PushButton(FIF.SYNC, "重新诊断", self.container)
         rediag_btn.clicked.connect(self._emit_changed)
         diag_head.addWidget(rediag_btn)
@@ -399,3 +402,28 @@ class ProfilesPage(BasePage):
             self.signals.data_changed.emit()
         else:
             self.refresh()
+
+    def _export_diag_report(self) -> None:
+        import json as _json
+        import os as _os
+        from datetime import datetime
+        from cms import paths as _paths
+        from PySide6.QtWidgets import QFileDialog
+        export_dir = _os.path.join(_paths.data_dir(), "exports")
+        _os.makedirs(export_dir, exist_ok=True)
+        default = _os.path.join(export_dir, "diagnostic_report.json")
+        filename, _ = QFileDialog.getSaveFileName(self, "导出诊断报告", default, "JSON (*.json)")
+        if not filename:
+            return
+        if not filename.lower().endswith(".json"):
+            filename += ".json"
+        report = {"timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                  "issues": [{"severity": i.severity, "layer": i.layer, "category": i.category,
+                              "title": i.title, "detail": i.detail, "hint": i.hint} for i in self._issues],
+                  "total": len(self._issues)}
+        try:
+            with open(filename, "w", encoding="utf-8") as fh:
+                _json.dump(report, fh, ensure_ascii=False, indent=2)
+        except Exception as exc:
+            self.notify_error("导出失败", str(exc)); return
+        self.notify_success("已导出诊断报告", f"文件：{filename}（{len(self._issues)} 项发现）")

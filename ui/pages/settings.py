@@ -1,6 +1,7 @@
 """设置与关于页。"""
 from __future__ import annotations
 
+import json
 import os
 
 from PySide6.QtCore import Qt
@@ -143,6 +144,19 @@ class SettingsPage(BasePage):
         )
         about_ref.setWordWrap(True)
         lay_about.addWidget(about_ref)
+        # 运行时信息（读取 runtime/manifest.json）
+        runtime_info = self._load_runtime_info()
+        if runtime_info:
+            runtime_text = (
+                f"内置运行时：Python {runtime_info.get('python', '?')} · "
+                f"PySide6 {runtime_info.get('packages', {}).get('PySide6', '?')} · "
+                f"QFluentWidgets {runtime_info.get('packages', {}).get('PySide6-Fluent-Widgets', '?')} · "
+                f"构建时间 {runtime_info.get('built_at', '?')}"
+            )
+            runtime_label = CaptionLabel(runtime_text, card_about)
+            runtime_label.setWordWrap(True)
+            lay_about.addWidget(runtime_label)
+
         about_warn = CaptionLabel(
             "温馨提示：修改注册表仍有一定风险，首次使用前建议先创建系统还原点。"
             "若某项修改后没有立即生效，请重启资源管理器或重新登录。",
@@ -233,3 +247,16 @@ class SettingsPage(BasePage):
             self.notify_info("暂无记录", "还没有生成 history.json。")
             return
         shellutil.reveal_in_explorer(history_path())
+
+
+    def _load_runtime_info(self) -> dict | None:
+        """读取 runtime/manifest.json 返回运行时构建信息（不存在返回 None）。"""
+        import os
+        manifest_path = os.path.join(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runtime", "manifest.json"))
+        if not os.path.isfile(manifest_path):
+            return None
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except Exception:
+            return None

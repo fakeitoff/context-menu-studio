@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from qfluentwidgets import (
     CaptionLabel,
+    ComboBox,
     FluentIcon as FIF,
     PushButton,
     SimpleCardWidget,
@@ -43,10 +44,24 @@ class BackupPage(BasePage):
         self.btn_export = PushButton(FIF.SAVE, "导出记录", self)
         self.btn_restore = PushButton(FIF.RETURN, "全部还原", self)
         self.btn_clear = PushButton(FIF.DELETE, "清空记录", self)
+        self.btn_errlog = PushButton(FIF.INFO, "启动错误日志", self)
         self.head_actions.addWidget(self.btn_dir)
         self.head_actions.addWidget(self.btn_export)
         self.head_actions.addWidget(self.btn_restore)
         self.head_actions.addWidget(self.btn_clear)
+        self.head_actions.addWidget(self.btn_errlog)
+
+        # 历史筛选
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(8)
+        self.filter_label = CaptionLabel("筛选类型：", self)
+        self.filter_combo = ComboBox(self)
+        self.filter_combo.addItems(["全部操作", "注册表值变更", "键树操作", "文件操作"])
+        self.filter_combo.setFixedWidth(150)
+        filter_row.addWidget(self.filter_label)
+        filter_row.addWidget(self.filter_combo)
+        filter_row.addStretch(1)
+        self.root_layout.addLayout(filter_row)
 
         self.count_label = CaptionLabel("加载中…", self)
         self.count_label.setWordWrap(True)
@@ -71,12 +86,36 @@ class BackupPage(BasePage):
         self.btn_export.clicked.connect(self._export)
         self.btn_restore.clicked.connect(self._restore_all)
         self.btn_clear.clicked.connect(self._clear_all)
+        self.btn_errlog.clicked.connect(self._view_error_log)
+        self.filter_combo.currentIndexChanged.connect(lambda _: self._rebuild_list())
         self._ops: list[journal.Operation] = []
+
+    def _view_error_log(self) -> None:
+        from cms import paths
+        import os
+        log_path = os.path.join(paths.data_dir(), "startup_error.log")
+        if not os.path.isfile(log_path):
+            self.notify_info("无启动错误日志", "data\\startup_error.log 不存在（程序未发生过启动错误）。")
+            return
+        os.startfile(log_path)
 
     # ---------- 刷新 ----------
     def refresh(self) -> None:
         jrn = journal.Journal()
-        self._ops = list(reversed(jrn.ops))
+        self._all_ops = list(reversed(jrn.ops))
+        self._rebuild_list()
+
+    def _rebuild_list(self) -> None:
+        filter_idx = self.filter_combo.currentIndex()
+        all_ops = self._all_ops
+        if filter_idx == 1:  # 注册表值变更
+            self._ops = [op for op in all_ops if op.changes and not op.key_changes]
+        elif filter_idx == 2:  # 键树操作
+            self._ops = [op for op in all_ops if op.key_changes]
+        elif filter_idx == 3:  # 文件操作
+            self._ops = [op for op in all_ops if op.file_changes]
+        else:
+            self._ops = all_ops
         active = [op for op in self._ops if not op.undone]
         if self._ops:
             self.count_label.setText(
