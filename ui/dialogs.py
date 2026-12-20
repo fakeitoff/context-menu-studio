@@ -47,33 +47,30 @@ class CustomItemDialog(MessageBoxBase):
         self._generated_key = item.verb_key if item else ""
         self.result_item: custom.CustomItem | None = None
         self.widget.setMinimumWidth(FORM_WIDTH)
+        self.viewLayout.setSpacing(4)
         self.titleLabel = SubtitleLabel("编辑自定义菜单项" if item else "新增自定义菜单项", self)
         self.viewLayout.addWidget(self.titleLabel)
 
         # 模板（编辑已有项时禁用，避免误覆盖）
         self.template_combo = ComboBox(self)
-        self.template_combo.addItems([t["label"] for t in custom.TEMPLATES])
+        self.template_combo.addItems(["模板：不使用"] + [t["label"] for t in custom.TEMPLATES])
         self.template_combo.setCurrentIndex(0)
         self.template_combo.currentIndexChanged.connect(self._apply_template)
         self.template_combo.setEnabled(item is None)
-        self.viewLayout.addWidget(BodyLabel("从模板快速填入（可再修改）" if item is None else "模板（编辑已有项时不可用）", self))
         self.viewLayout.addWidget(self.template_combo)
 
         # 菜单名称
-        self.viewLayout.addWidget(BodyLabel("菜单名称", self))
         self.name_edit = LineEdit(self)
-        self.name_edit.setPlaceholderText("显示在右键菜单里的文字，例如：在此处打开终端")
+        self.name_edit.setPlaceholderText("菜单名称（显示在右键菜单里的文字）")
         self.viewLayout.addWidget(self.name_edit)
 
         # 子菜单路径（可选，多级）
-        self.viewLayout.addWidget(BodyLabel("子菜单路径（可选，多级目录，用 › 分隔）", self))
         self.path_edit = LineEdit(self)
-        self.path_edit.setPlaceholderText("例如：我的工具 › 转换 › 转PDF（留空=一级菜单）")
+        self.path_edit.setPlaceholderText("子菜单路径（可选，用 › 分隔，如 我的工具 › 转换）")
         self.path_edit.setEnabled(item is None)
         self.viewLayout.addWidget(self.path_edit)
 
         # 作用范围
-        self.viewLayout.addWidget(BodyLabel("作用范围（在哪些对象上右键时出现）", self))
         self.scope_combo = ComboBox(self)
         self.scope_combo.addItems([label for label, _ in custom.SCOPES] + [custom.EXT_SCOPE_LABEL])
         self.scope_combo.currentIndexChanged.connect(self._on_scope_changed)
@@ -81,43 +78,38 @@ class CustomItemDialog(MessageBoxBase):
         ext_row = QHBoxLayout()
         ext_row.setSpacing(8)
         self.ext_edit = LineEdit(self)
-        self.ext_edit.setPlaceholderText("扩展名，例如 .pdf 或 .txt（仅「指定扩展名」时填写）")
+        self.ext_edit.setPlaceholderText("扩展名，例如 .pdf（仅「指定扩展名」时填写）")
         self.ext_edit.setEnabled(False)
         ext_row.addWidget(self.ext_edit, 1)
         self.viewLayout.addLayout(ext_row)
 
         # 命令
-        self.viewLayout.addWidget(BodyLabel("执行命令", self))
         self.command_edit = LineEdit(self)
-        self.command_edit.setPlaceholderText('例如："C:\\Program Files\\App\\app.exe" "%1"')
+        self.command_edit.setPlaceholderText('命令（如 "C:\\app.exe" "%1"；%1=选中文件，%V=当前目录）')
         self.command_edit.textChanged.connect(self._update_preview)
         self.viewLayout.addWidget(self.command_edit)
-        cmd_hint = CaptionLabel(
-            "占位符：%1 = 选中的文件/文件夹路径；%V = 当前文件夹路径（文件夹背景/桌面背景常用）。"
-            "普通命令直接写程序路径即可；需要管理员权限可参考模板用 PowerShell Start-Process -Verb RunAs。",
-            self,
-        )
-        cmd_hint.setWordWrap(True)
-        self.viewLayout.addWidget(cmd_hint)
 
         # 图标
-        self.viewLayout.addWidget(BodyLabel("图标（可选）", self))
         icon_row = QHBoxLayout()
         icon_row.setSpacing(8)
         self.icon_edit = LineEdit(self)
-        self.icon_edit.setPlaceholderText(r"例如 %SystemRoot%\System32\shell32.dll,3 或 C:\icon.ico，留空使用默认")
+        self.icon_edit.setPlaceholderText("图标（可选，如 shell32.dll,3）")
         self.browse_btn = PushButton(FIF.FOLDER, "浏览…", self)
-        self.browse_btn.setFixedWidth(88)
+        self.browse_btn.setFixedWidth(72)
         self.browse_btn.clicked.connect(self._browse_icon)
         icon_row.addWidget(self.icon_edit, 1)
         icon_row.addWidget(self.browse_btn)
         self.viewLayout.addLayout(icon_row)
 
-        # 显示条件
-        self.extended_check = CheckBox("仅按住 Shift 时显示（Extended）", self)
-        self.shield_check = CheckBox("显示管理员盾牌图标（HasLUAShield，仅图标提示，不等于自动提权）", self)
-        self.viewLayout.addWidget(self.extended_check)
-        self.viewLayout.addWidget(self.shield_check)
+        # 显示条件（合并为一行）
+        cond_row = QHBoxLayout()
+        cond_row.setSpacing(16)
+        self.extended_check = CheckBox("仅 Shift 显示", self)
+        self.shield_check = CheckBox("管理员盾牌图标", self)
+        cond_row.addWidget(self.extended_check)
+        cond_row.addWidget(self.shield_check)
+        cond_row.addStretch(1)
+        self.viewLayout.addLayout(cond_row)
 
         self.preview_label = CaptionLabel("", self)
         self.preview_label.setWordWrap(True)
@@ -147,9 +139,9 @@ class CustomItemDialog(MessageBoxBase):
 
     # ---------- 表单辅助 ----------
     def _apply_template(self, index: int) -> None:
-        if index <= 0 or index >= len(custom.TEMPLATES):
+        if index <= 0 or index > len(custom.TEMPLATES):
             return
-        tpl = custom.TEMPLATES[index]
+        tpl = custom.TEMPLATES[index - 1]  # index 0 = "不使用"，模板从 index 1 开始
         self.name_edit.setText(tpl["name"])
         self.command_edit.setText(tpl["command"])
         self.icon_edit.setText(tpl["icon"])
@@ -287,7 +279,6 @@ class ScopeDialog(MessageBoxBase):
         info.setWordWrap(True)
         self.viewLayout.addWidget(info)
 
-        self.viewLayout.addWidget(BodyLabel("目标位置（新副本写入当前用户 HKCU，优先于系统项生效）", self))
         self.target_combo = ComboBox(self)
         labels = [label for label, _ in custom.SCOPES]
         self.target_combo.addItems(labels + [custom.EXT_SCOPE_LABEL])
@@ -422,20 +413,21 @@ class EditClassicDialog(MessageBoxBase):
         self._reg = reg
         self.result: dict | None = None
         self.widget.setMinimumWidth(FORM_WIDTH)
+        self.viewLayout.setSpacing(4)
         self.viewLayout.addWidget(SubtitleLabel(f"编辑经典菜单项：{entry.display_name}", self))
 
-        self.viewLayout.addWidget(BodyLabel("菜单名称", self))
         self.name_edit = LineEdit(self)
         self.name_edit.setText(entry.raw_name or entry.display_name)
+        self.name_edit.setPlaceholderText("菜单名称")
         self.viewLayout.addWidget(self.name_edit)
 
-        self.viewLayout.addWidget(BodyLabel("命令", self))
         self.cmd_edit = LineEdit(self)
+        self.cmd_edit.setPlaceholderText("命令")
         self.cmd_edit.setText(entry.command)
         self.viewLayout.addWidget(self.cmd_edit)
 
-        self.viewLayout.addWidget(BodyLabel("图标（可选）", self))
         self.icon_edit = LineEdit(self)
+        self.icon_edit.setPlaceholderText("图标（可选）")
         self.icon_edit.setText(entry.icon)
         self.viewLayout.addWidget(self.icon_edit)
 
@@ -447,7 +439,6 @@ class EditClassicDialog(MessageBoxBase):
         self.shield_check.setChecked(entry.has_shield)
         self.viewLayout.addWidget(self.shield_check)
 
-        self.viewLayout.addWidget(BodyLabel("菜单位置排序", self))
         self.position_combo = ComboBox(self)
         self.position_combo.addItems(["（默认排序）", "Top（置顶）", "Bottom（置底）"])
         if entry.position == "Top":
@@ -456,7 +447,6 @@ class EditClassicDialog(MessageBoxBase):
             self.position_combo.setCurrentIndex(2)
         self.viewLayout.addWidget(self.position_combo)
 
-        self.viewLayout.addWidget(BodyLabel("AppliesTo 条件（可选）", self))
         self.applies_edit = LineEdit(self)
         self.applies_edit.setText(entry.applies_to)
         self.applies_edit.setPlaceholderText('例如 System.FileExtension:==".pdf"（留空=不限）')
