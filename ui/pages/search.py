@@ -28,7 +28,6 @@ from cms.search import (
     count_kinds,
     search_results,
 )
-from ui.scan_worker import ScanWorker
 from ui.pages.base import BasePage
 from ui.widgets import EmptyState, FlexTableWidget, SwitchCell, make_item, setup_table
 
@@ -143,16 +142,14 @@ class GlobalSearchPage(BasePage):
 
     # ---------- 数据 ----------
     def refresh(self) -> None:
-        self.count_label.setText("后台扫描中…")
-        self._scan_worker = ScanWorker(lambda: build_results(modern.scan_modern(), classic.scan_verbs(), handlers.scan_handlers()))
-        self._scan_worker.scan_done.connect(self._on_scan_done)
-        self._scan_worker.start()
-
-    def _on_scan_done(self, result) -> None:
-        if isinstance(result, Exception):
-            self.notify_error("扫描失败", str(result))
-            return
-        self.all_results = result
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            modern_entries = modern.scan_modern()
+            verbs = classic.scan_verbs()
+            handler_entries = handlers.scan_handlers()
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.all_results = build_results(modern_entries, verbs, handler_entries)
         self._apply_filter()
 
     def _manual_refresh(self) -> None:

@@ -25,7 +25,6 @@ from cms import classic, custom, journal, scope
 from cms.models import ClassicVerbEntry
 from ui import actions
 from ui.dialogs import CustomItemDialog, EditClassicDialog, ScopeDialog
-from ui.scan_worker import ScanWorker
 from ui.pages.base import BasePage
 from ui.widgets import (
     EmptyState,
@@ -165,16 +164,11 @@ class ClassicPage(BasePage):
 
     # ---------- 数据 ----------
     def refresh(self) -> None:
-        self.count_label.setText("后台扫描中…")
-        self._scan_worker = ScanWorker(classic.scan_verbs)
-        self._scan_worker.scan_done.connect(self._on_scan_done)
-        self._scan_worker.start()
-
-    def _on_scan_done(self, result) -> None:
-        if isinstance(result, Exception):
-            self.notify_error("扫描失败", str(result))
-            return
-        self.entries = result
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.entries = classic.scan_verbs()
+        finally:
+            QApplication.restoreOverrideCursor()
         self._apply_filter()
 
     def _manual_refresh(self) -> None:
