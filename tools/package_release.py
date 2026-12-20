@@ -1,7 +1,7 @@
 """打包发布 zip：包含源码与内置运行时（若有），排除 data/、.git/、tests/_runtime/ 等运行产物。
 
 用法：
-  python tools/package_release.py                 # 输出 release/ContextMenuStudio-v1.0.0-win64.zip
+  python tools/package_release.py                 # 输出 release/ContextMenuStudio-v1.0.0.zip
   python tools/package_release.py --version 1.0.0
   python tools/package_release.py --out D:\\pkgs\\my.zip
 """
@@ -59,10 +59,10 @@ def should_skip(path: Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="打包发布 zip（含内置运行时，不含 data/ 等运行数据）")
     parser.add_argument("--version", default=version(), help=f"发布版本号（默认 v{version()}）")
-    parser.add_argument("--out", default=None, help="输出 zip 路径（默认 release/ContextMenuStudio-v<ver>-win64.zip）")
+    parser.add_argument("--out", default=None, help="输出 zip 路径（默认 release/ContextMenuStudio-v<ver>.zip）")
     args = parser.parse_args()
 
-    out_path = Path(args.out) if args.out else ROOT / "release" / f"ContextMenuStudio-v{args.version}-win64.zip"
+    out_path = Path(args.out) if args.out else ROOT / "release" / f"ContextMenuStudio-v{args.version}.zip"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if not (ROOT / "runtime" / "python" / "pythonw.exe").exists():

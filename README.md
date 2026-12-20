@@ -56,7 +56,7 @@ python tools\build_runtime.py --index https://pypi.tuna.tsinghua.edu.cn/simple
 ### 发布打包
 
 ```bat
-python tools\package_release.py               # 生成 release\ContextMenuStudio-v1.0.0-win64.zip
+python tools\package_release.py               # 生成 release\ContextMenuStudio-v1.0.0.zip
 python tools\package_release.py --version 1.0.0 --out D:\pkgs\my.zip
 ```
 

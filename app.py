@@ -12,12 +12,60 @@ import argparse
 import ctypes
 import os
 import sys
+import traceback
+from datetime import datetime
+from pathlib import Path
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 PAGE_CHOICES = ["overview", "search", "modern", "classic", "handlers", "backup", "profiles", "settings"]
+
+
+def _fatal_dialog(exc: BaseException) -> None:
+    """启动依赖缺失/损坏时的兜底提示：写 data\\startup_error.log + 系统级错误弹窗（不依赖 Qt）。
+
+    设置环境变量 CMS_NO_FATAL_DIALOG=1 可跳过弹窗（供自动化测试使用），日志仍会写入。
+    """
+    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).strip()
+    log_path = ""
+    try:
+        from cms import paths
+
+        log_dir = Path(paths.data_dir())
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = str(Path(log_dir) / "startup_error.log")
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(f"\n[{stamp}] {type(exc).__name__}: {exc}\n{detail}\n")
+    except Exception:
+        log_path = ""
+
+    message = (
+        "启动失败：缺少或损坏了必要的运行依赖，无法继续。\n\n"
+        f"错误：{type(exc).__name__}: {exc}\n\n"
+        "处理建议：\n"
+        "1) 使用内置运行时：在项目目录执行\n"
+        "   python tools\\build_runtime.py\n"
+        "2) 或使用系统 Python 安装依赖：\n"
+        "   python -m pip install -r requirements.txt\n\n"
+    )
+    if log_path:
+        message += f"技术细节已写入：{log_path}\n\n"
+    message += f"技术细节：\n{detail[-1200:]}"
+
+    if os.environ.get("CMS_NO_FATAL_DIALOG") == "1":
+        print(message)
+        return
+    try:
+        MB_ICONERROR = 0x10
+        MB_TOPMOST = 0x40000
+        ctypes.windll.user32.MessageBoxW(
+            None, message, "ContextMenu Studio 启动失败", MB_ICONERROR | MB_TOPMOST
+        )
+    except Exception:
+        print(message)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -46,9 +94,13 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         pass
 
-    from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtGui import QColor, QFont, QIcon
-    from PySide6.QtWidgets import QApplication
+    try:
+        from PySide6.QtCore import Qt, QTimer
+        from PySide6.QtGui import QColor, QFont, QIcon
+        from PySide6.QtWidgets import QApplication
+    except Exception as exc:
+        _fatal_dialog(exc)
+        return 1
 
     # 让 125% / 150% 等非整数系统缩放按真实比例渲染（Qt6 默认已启用高 DPI，这里保证不取整失真）
     try:
@@ -58,7 +110,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         pass
 
-    from cms import APP_NAME, paths
+    try:
+        from cms import APP_NAME, paths
+    except Exception as exc:
+        _fatal_dialog(exc)
+        return 1
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
@@ -71,7 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     if os.path.isfile(icon_path):
         app.setWindowIcon(QIcon(icon_path))
 
-    from ui.main_window import MainWindow
+    try:
+        from ui.main_window import MainWindow
+    except Exception as exc:
+        _fatal_dialog(exc)
+        return 1
 
     screenshot_mode = bool(args.screenshot)
     # 截图验证时关闭 Mica（透明材质无法被 widget.grab 正确截取）且不读写窗口位置记忆
