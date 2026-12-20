@@ -1,6 +1,8 @@
 """经典上下文菜单管理页：开关、自定义菜单项、调整作用范围、批量操作与行更多菜单。"""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem,
@@ -86,6 +88,11 @@ class ClassicPage(BasePage):
         self.view_btn = TransparentToolButton(FIF.TILES, self)
         self.view_btn.setToolTip("切换 列表 / 树状 视图")
         toolbar.addWidget(self.view_btn)
+
+        self.export_btn = PushButton(FIF.SAVE, "导出 .reg", self)
+        self.export_btn.setToolTip("将所选经典菜单项导出为 .reg 文件")
+        self.export_btn.clicked.connect(self._export_selected_reg)
+        toolbar.addWidget(self.export_btn)
 
         self.refresh_btn = TransparentToolButton(FIF.SYNC, self)
         self.refresh_btn.setToolTip("重新扫描经典上下文菜单项")
@@ -641,8 +648,59 @@ class ClassicPage(BasePage):
             self.notify_info("未发生变化", "没有需要修改的项。")
         self._emit_changed()
 
+    def _export_selected_reg(self) -> None:
+        """批量导出所选经典菜单项为 .reg 文件。"""
+        selected = self._selected_entries()
+        if not selected:
+            self.notify_info("未选择项目", "请选择要导出的项目。")
+            return
+        from PySide6.QtWidgets import QFileDialog
+        from cms import paths, registry
+        default = os.path.join(paths.data_dir(), "exports", f"经典菜单_{len(selected)}项.reg")
+        filename, _ = QFileDialog.getSaveFileName(self, "导出经典菜单 .reg", default, "注册表文件 (*.reg)")
+        if not filename:
+            return
+        if not filename.lower().endswith(".reg"):
+            filename += ".reg"
+        lines = ["Windows Registry Editor Version 5.00", ""]
+        for e in selected:
+            root = "HKEY_CURRENT_USER" if e.hive == "user" else "HKEY_LOCAL_MACHINE"
+            tree = registry.export_key_tree(e.hive, e.key_path)
+            if tree:
+                lines.append(f"[{root}\\{e.key_path}]")
+                for name, typ, data in tree.get("values", []):
+                    if typ == 1:
+                        safe = str(data).replace("\\", "\\\\")
+                        lines.append(f'"{name}"="{safe}"')
+                    elif typ == 4:
+                        lines.append(f'"{name}"=dword:{data:08x}')
+                lines.append("")
+                _export_reg_subkeys(registry, e.hive, e.key_path, root, tree.get("subkeys", {}), lines)
+            lines.append("")
+        try:
+            with open(filename, "w", encoding="utf-8-sig") as fh:
+                fh.write("\n".join(lines))
+        except Exception as exc:
+            self.notify_error("导出失败", str(exc))
+            return
+        self.notify_success("已导出", f"已导出 {len(selected)} 项到 {filename}")
+
     def _emit_changed(self) -> None:
         if self.signals is not None:
             self.signals.data_changed.emit()
         else:
             self.refresh()
+
+
+def _export_reg_subkeys(reg, hive, parent_rel, root, subkeys, lines):
+    for name, tree in subkeys.items():
+        full_key = f"{root}\\{parent_rel}\\{name}"
+        lines.append(f"[{full_key}]")
+        for vname, vtyp, vdata in tree.get("values", []):
+            if vtyp == 1:
+                safe = str(vdata).replace("\\", "\\\\")
+                lines.append(f'"{vname}"="{safe}"')
+            elif vtyp == 4:
+                lines.append(f'"{vname}"=dword:{vdata:08x}')
+        lines.append("")
+        _export_reg_subkeys(reg, hive, parent_rel + "\\" + name, root, tree.get("subkeys", {}), lines)

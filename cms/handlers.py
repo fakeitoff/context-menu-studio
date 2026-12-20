@@ -169,3 +169,66 @@ def set_handler_enabled(
         "屏蔽以 CLSID 为单位，会同时影响该扩展的所有注册位置；重启资源管理器后生效。"
     )
     return jrn.apply(title, detail, changes)
+
+
+def copy_handler_to_scope(
+    entry: HandlerEntry,
+    target_scope: str,
+    jrn: journal.Journal,
+    hide_original: bool = False,
+    reg=registry,
+) -> journal.Operation | None:
+    """将 Shell 扩展处理器注册复制到目标作用域（实验性功能）。
+
+    target_scope: "user"（复制到 HKCU）或 "machine"（复制到 HKLM，需管理员）
+    hide_original: 在原位置写入 Blocked 隐藏原项（需对应权限）
+    """
+    # 构建目标键路径（去掉 hive 前缀 Software\Classes\，加上目标 hive）
+    rel_path = entry.key_path  # 例如 Software\Classes\Directory\shellex\ContextMenuHandlers\XXX
+    if reg.key_exists(target_scope, rel_path):
+        raise ValueError(f"目标位置已存在同名注册表项：{'HKCU' if target_scope == 'user' else 'HKLM'}\\{rel_path}")
+
+    key_changes = []
+    changes = []
+    new_key_path = rel_path
+
+    # 快照原键并创建到目标作用域
+    snapshot = reg.export_key_tree(entry.hive, rel_path)
+    if snapshot is None:
+        raise ValueError(f"无法读取原键树：{entry.hive}:{rel_path}")
+    key_changes.append(journal.KeyChange(target_scope, new_key_path, False, True))
+
+    # 遍历原键树，在目标作用域写入所有值
+    _copy_tree_values(entry.hive, rel_path, target_scope, new_key_path, snapshot, changes, reg)
+
+    # 可选：在原位置写入 Blocked（隐藏原项）
+    if hide_original:
+        blocked_key = rf"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked"
+        cur = reg.get_value(entry.hive, blocked_key, entry.clsid)
+        if cur is None:
+            changes.append(journal.make_change(entry.hive, blocked_key, entry.clsid, True, "", winreg.REG_SZ, reg=reg))
+
+    title = f"迁移 Shell 扩展：{entry.handler_name}"
+    scope_label = "当前用户" if target_scope == "user" else "所有用户"
+    detail = (
+        f"来源：{'HKCU' if entry.hive == 'user' else 'HKLM'}\\{rel_path}\n"
+        f"目标：{'HKCU' if target_scope == 'user' else 'HKLM'}\\{new_key_path}"
+        + ("\n原位置已写入 Blocked" if hide_original else "")
+    )
+    op = jrn.apply(title, detail, changes, key_changes)
+    return op
+
+
+def _copy_tree_values(
+    src_hive: str, src_path: str,
+    dst_hive: str, dst_path: str,
+    snapshot: dict,
+    changes: list,
+    reg=registry,
+) -> None:
+    """递归复制键树值到目标作用域。"""
+    for name, typ, data in snapshot.get("values", []):
+        changes.append(journal.make_change(dst_hive, dst_path, name, True, data, typ, reg=reg))
+    for sub_name, sub_tree in snapshot.get("subkeys", {}).items():
+        sub_dst = dst_path + "\\" + sub_name
+        _copy_tree_values(src_hive, src_path + "\\" + sub_name, dst_hive, sub_dst, sub_tree, changes, reg)

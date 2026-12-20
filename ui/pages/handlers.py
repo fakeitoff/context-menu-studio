@@ -45,7 +45,8 @@ class HandlersPage(BasePage):
             "这一页是 Shell 扩展处理器（shellex，经典 COM 扩展），只在经典菜单层生效：Win11 上需要 鼠标右键 →「显示更多选项」，"
             "或按住 Shift 再鼠标右键 / 按 Shift+F10 打开经典菜单后才会看到它们（默认第一层圆角新菜单不显示，也不是按 Shift 才触发）。"
             "其中「上下文菜单扩展」提供菜单项，「属性页扩展」给属性窗口加标签页，「拖放扩展」影响拖放行为——所以屏蔽后不一定表现为菜单项消失。"
-            "屏蔽会在所选作用域写入系统 Blocked 列表，重启资源管理器后生效。",
+            "屏蔽会在所选作用域写入系统 Blocked 列表，重启资源管理器后生效。"
+            "「迁移作用范围」可将所有用户（HKLM）的扩展复制到当前用户（HKCU），实现仅对自己禁用/修改而不影响其他账户。",
             signals,
             settings,
             parent,
@@ -88,6 +89,11 @@ class HandlersPage(BasePage):
         self.scope_combo.addItems(["作用域：当前用户", "作用域：所有用户（需管理员）"])
         self.scope_combo.setFixedWidth(232)
         toolbar.addWidget(self.scope_combo)
+
+        self.export_btn = PushButton(FIF.SAVE, "导出 .reg", self)
+        self.export_btn.setToolTip("将所选 Shell 扩展导出为 .reg 文件")
+        self.export_btn.clicked.connect(self._export_selected_reg)
+        toolbar.addWidget(self.export_btn)
 
         self.refresh_btn = TransparentToolButton(FIF.SYNC, self)
         self.refresh_btn.setToolTip("重新扫描 Shell 扩展处理器")
@@ -319,6 +325,12 @@ class HandlersPage(BasePage):
         act.triggered.connect(lambda: actions.copy_text(self, entry.component, "组件路径"))
         menu.addAction(act)
         menu.addSeparator()
+        menu.addSeparator()
+        act = Action(FIF.SHARE, "迁移作用范围…（实验性）", menu)
+        act.setToolTip("将所有用户（HKLM）的 Shell 扩展复制到当前用户（HKCU），实现仅对自己禁用/修改而不影响其他账户")
+        act.triggered.connect(lambda: self._migrate_scope(entry))
+        menu.addAction(act)
+        menu.addSeparator()
         act = Action(FIF.SETTING, "打开注册表位置", menu)
         act.triggered.connect(lambda: actions.open_reg_key(self, entry.hive, entry.key_path))
         menu.addAction(act)
@@ -405,3 +417,111 @@ class HandlersPage(BasePage):
             )
         if self.signals is not None:
             self.signals.data_changed.emit()
+
+
+    def _migrate_scope(self, entry) -> None:
+        """迁移 Shell 扩展作用范围（实验性）。"""
+        from cms.handlers import copy_handler_to_scope
+        scope_combo = ComboBox(self)
+        scope_combo.addItems(["目标：当前用户（HKCU）", "目标：所有用户（HKLM，需管理员）"])
+        if entry.hive == "machine":
+            scope_combo.setCurrentIndex(0)
+        else:
+            scope_combo.setCurrentIndex(1)
+        hide_check = CheckBox("隐藏原项（写入 Blocked）", self)
+
+        dialog = MessageBoxBase(self.window())
+        dialog.widget.setMinimumWidth(480)
+        dialog.viewLayout.setSpacing(6)
+        from qfluentwidgets import SubtitleLabel
+        dialog.viewLayout.addWidget(SubtitleLabel(f"迁移 Shell 扩展：{entry.handler_name}", self))
+        dialog.viewLayout.addWidget(CaptionLabel(
+            f"来源：{'当前用户' if entry.hive == 'user' else '所有用户'}\n"
+            f"注册表：{entry.key_path}", self,
+        ))
+        dialog.viewLayout.addWidget(scope_combo)
+        dialog.viewLayout.addWidget(hide_check)
+        warn = CaptionLabel(
+            "迁移会将该扩展的注册表从 HKLM 复制到 HKCU（或反向）。"
+            "典型用途：安装程序把 7-Zip 写入 HKLM（所有用户可见），你只想给自己禁用——迁移到 HKCU 后禁用副本即可，其他账户不受影响。\n"
+            "⚠ 实验性：Shell 扩展是 COM DLL，迁移后行为可能不一致（部分 DLL 硬编码路径或依赖 HKLM 权限）。建议先导出 .reg 备份。",
+            self,
+        )
+        warn.setWordWrap(True)
+        dialog.viewLayout.addWidget(warn)
+        dialog.yesButton.setText("迁移")
+        dialog.cancelButton.setText("取消")
+
+        if not dialog.exec():
+            return
+        target_scope = "user" if scope_combo.currentIndex() == 0 else "machine"
+        if target_scope == "machine" and entry.hive == "machine":
+            self.notify_info("无变化", "已经是所有用户作用域，无需迁移到相同位置。")
+            return
+        jrn = journal.Journal()
+        try:
+            op = copy_handler_to_scope(entry, target_scope, jrn, hide_original=hide_check.isChecked())
+        except Exception as exc:
+            self.notify_error("迁移失败", str(exc))
+            return
+        self.notify_success("已迁移", f"「{entry.handler_name}」已迁移到 {'当前用户' if target_scope == 'user' else '所有用户'} 作用域，重启资源管理器后生效。")
+        self._emit_changed()
+
+    def _export_selected_reg(self) -> None:
+        """批量导出所选 Shell 扩展为 .reg 文件。"""
+        selected = self._selected_entries()
+        if not selected:
+            self.notify_info("未选择项目", "请选择要导出的项目。")
+            return
+        from PySide6.QtWidgets import QFileDialog
+        from cms import paths
+        default = os.path.join(paths.data_dir(), "exports", f"Shell扩展_{len(selected)}项.reg")
+        filename, _ = QFileDialog.getSaveFileName(self, "导出 Shell 扩展 .reg", default, "注册表文件 (*.reg)")
+        if not filename:
+            return
+        if not filename.lower().endswith(".reg"):
+            filename += ".reg"
+        lines = ["Windows Registry Editor Version 5.00", ""]
+        for e in selected:
+            root = "HKEY_CURRENT_USER" if e.hive == "user" else "HKEY_LOCAL_MACHINE"
+            lines.append(f"[{root}\\{e.key_path}]")
+            lines.append(f'"@wi"="wi"'.replace('"wi"="wi"', ''))
+            # 导出键树值
+            from cms import registry
+            tree = registry.export_key_tree(e.hive, e.key_path)
+            if tree:
+                for name, typ, data in tree.get("values", []):
+                    if typ == 1:  # REG_SZ
+                        safe = str(data).replace("\\", "\\\\")
+                        lines.append(f'"{name}"="{safe}"')
+                    elif typ == 4:  # REG_DWORD
+                        lines.append(f'"{name}"=dword:{data:08x}')
+                lines.append("")
+                # 子键
+                _export_subkeys(registry, e.hive, e.key_path, root, tree.get("subkeys", {}), lines)
+            lines.append("")
+        try:
+            with open(filename, "w", encoding="utf-8-sig") as fh:
+                fh.write("\n".join(lines))
+        except Exception as exc:
+            self.notify_error("导出失败", str(exc))
+            return
+        self.notify_success("已导出", f"已导出 {len(selected)} 项到 {filename}")
+
+    def _batch_export_reg(self) -> None:
+        """通过批量操作按钮触发导出。"""
+        self._export_selected_reg()
+
+
+def _export_subkeys(reg, hive, parent_rel, root, subkeys, lines):
+    for name, tree in subkeys.items():
+        full_key = f"{root}\\{parent_rel}\\{name}"
+        lines.append(f"[{full_key}]")
+        for vname, vtyp, vdata in tree.get("values", []):
+            if vtyp == 1:
+                safe = str(vdata).replace("\\", "\\\\")
+                lines.append(f'"{vname}"="{safe}"')
+            elif vtyp == 4:
+                lines.append(f'"{vname}"=dword:{vdata:08x}')
+        lines.append("")
+        _export_subkeys(reg, hive, parent_rel + "\\" + name, root, tree.get("subkeys", {}), lines)
